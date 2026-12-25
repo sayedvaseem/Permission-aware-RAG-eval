@@ -1,0 +1,16 @@
+# permissions
+authzed
+# your RAG pipeline
+chromadb
+langchain-core
+langchain-community
+langchain-chroma
+langchain-text-splitters
+langchain-cohere
+langchain-docling
+langchain-google-genai
+google-genai
+openpyxl
+python-dotenv
+# tests
+pytest

@@ -1,0 +1,12 @@
+definition user {}
+
+definition team {
+    relation member: user
+}
+
+definition document {
+    // A viewer can be one user, every user (public), or all members of a team.
+    relation viewer: user | user:* | team#member
+
+    permission view = viewer
+}
