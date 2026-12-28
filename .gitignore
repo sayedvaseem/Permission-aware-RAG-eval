@@ -1,0 +1,21 @@
+# Environments & secrets
+.venv/
+.env
+.env.*
+!.env.example
+
+# Python & test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local vector index & audit logs
+db/
+logs/
+
+# Runtime user uploads from the UI
+documents/uploads/
+data/uploads.json
+
+# Eval caches and raw timestamped JSON outputs (keep *_latest.md)
+evals/results/*.json

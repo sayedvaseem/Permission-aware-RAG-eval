@@ -1,0 +1,217 @@
+"""Tests for document upload, quick Ragas check, and Experiment Lab endpoints."""
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+import api
+import auth
+import rag_eval
+import rag_pipeline as rp
+import spicedb_setup
+from tests.conftest import HashingEmbeddings
+
+PASSWORD = auth._demo_password()
+
+
+def _login(client: TestClient, user: str) -> dict:
+    resp = client.post("/login", json={"email": f"{user}@company.com", "password": PASSWORD})
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+@pytest.fixture()
+def isolated_env(monkeypatch, tmp_path):
+    """Isolate Chroma, uploads dir, uploads registry, and SpiceDB stubs for offline API tests."""
+    auth.reset_auth_state()
+    docs_dir = tmp_path / "documents"
+    docs_dir.mkdir()
+    uploads_meta = tmp_path / "uploads.json"
+    chroma_dir = tmp_path / "chroma"
+    results_dir = tmp_path / "results"
+
+    # Seed one restricted base doc + one public base doc so unsecured vs secured can be compared.
+    (docs_dir / "salary_bands.md").write_text("Level 5 salary max is 180 thousand.", encoding="utf-8")
+    (docs_dir / "holiday_policy.md").write_text("Acme observes 12 holidays.", encoding="utf-8")
+
+    monkeypatch.setenv("UPLOADS_METADATA_PATH", str(uploads_meta))
+    monkeypatch.setattr(rp, "DOCUMENTS_DIR", docs_dir)
+    monkeypatch.setattr(rp, "CHROMA_DIR", chroma_dir)
+    monkeypatch.setattr(rp, "COLLECTION_NAME", "upload_api_test")
+    monkeypatch.setattr(rp, "get_embeddings", lambda: HashingEmbeddings())
+    monkeypatch.setattr(rp, "_vector_store", None)
+    monkeypatch.setattr(rp, "_keyword_index", None)
+    monkeypatch.setattr(rp, "generate_answer", lambda ctx, q: f"Answer from context: {ctx[:120]}")
+    monkeypatch.setattr(rag_eval, "RESULTS_DIR", results_dir)
+
+    rp.create_vector_store(rp.split_documents(rp.load_documents(docs_dir)), reset_collection=True)
+
+    # Stub SpiceDB using expected_access over the merged ground_truth + uploads.json.
+    monkeypatch.setattr(spicedb_setup, "get_client", lambda: object())
+    monkeypatch.setattr(spicedb_setup, "sync_document_relationships", lambda client, doc: 1)
+    monkeypatch.setattr(spicedb_setup, "delete_document_relationships", lambda client, doc_id: None)
+    monkeypatch.setattr(spicedb_setup, "verify", lambda client, gt: True)
+
+    def fake_list(user_id, permission="view"):
+        gt = spicedb_setup.load_ground_truth()
+        return sorted(spicedb_setup.expected_access(gt, lineage=(permission == "view_with_lineage")).get(user_id, set()))
+
+    def fake_check(user_id, doc_ids, permission="view"):
+        return set(doc_ids) & set(fake_list(user_id, permission))
+
+    monkeypatch.setattr(rp, "list_accessible_documents", fake_list)
+    monkeypatch.setattr(rp, "check_document_access", fake_check)
+
+    return TestClient(api.app), docs_dir, uploads_meta
+
+
+def test_upload_enforces_permissions_and_delete_cleans_up(isolated_env):
+    client, docs_dir, uploads_meta = isolated_env
+    ben = _login(client, "ben")
+    chen = _login(client, "chen")
+
+    resp = client.post(
+        "/documents/upload",
+        headers=ben,
+        files={"file": ("finance_memo.md", b"Q4 treasury reserve target is 9.4 million dollars.")},
+        data={"visibility": "teams", "teams": "finance", "derived_from": ""},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["doc_id"] == "upload_finance_memo"
+    assert body["chunks_indexed"] == 1
+    assert "team:finance" in body["viewers"]
+
+    # Ben sees it in GET /documents and /ask; Chen does not.
+    ben_docs = {d["doc_id"] for d in client.get("/documents", headers=ben).json()["documents"]}
+    chen_docs = {d["doc_id"] for d in client.get("/documents", headers=chen).json()["documents"]}
+    assert "upload_finance_memo" in ben_docs
+    assert "upload_finance_memo" not in chen_docs
+
+    ben_ask = client.post("/ask", headers=ben, json={"question": "What is the treasury reserve target?"}).json()
+    assert "upload_finance_memo" in ben_ask["sources"]
+
+    # Chen cannot delete Ben's upload.
+    assert client.delete("/documents/upload_finance_memo", headers=chen).status_code == 403
+    # Base corpus doc cannot be deleted.
+    assert client.delete("/documents/salary_bands", headers=ben).status_code == 404
+
+    # Ben deletes his upload -> removed from disk, uploads.json, and Chroma.
+    assert client.delete("/documents/upload_finance_memo", headers=ben).status_code == 200
+    assert not (docs_dir / "uploads" / "upload_finance_memo.md").exists()
+    assert "upload_finance_memo" not in {d["doc_id"] for d in client.get("/documents", headers=ben).json()["documents"]}
+
+
+def test_quick_eval_on_uploaded_doc_checks_leaks_and_ragas(isolated_env, monkeypatch):
+    client, _, _ = isolated_env
+    ben = _login(client, "ben")
+
+    client.post(
+        "/documents/upload",
+        headers=ben,
+        files={"file": ("audit_note.md", b"The internal audit code is AUD-9981.")},
+        data={"visibility": "private", "teams": "", "derived_from": ""},
+    )
+
+    monkeypatch.setattr(rag_eval, "generate_doc_questions", lambda text, doc_id, n=3: ["What is the audit code?"][:n])
+    monkeypatch.setattr(rag_eval, "score_ragas_items", lambda items: {
+        "available": True, "cases": len(items), "faithfulness": 0.95, "answer_relevancy": 0.91
+    })
+
+    qe = client.post("/documents/upload_audit_note/quick-eval", headers=ben, json={"num_questions": 1})
+    assert qe.status_code == 200, qe.text
+    data = qe.json()
+    assert data["leak_check"]["passed"] is True
+    assert data["leak_check"]["leaks"] == 0
+    assert data["ragas"] == {"available": True, "cases": 1, "faithfulness": 0.95, "answer_relevancy": 0.91}
+    assert data["rows"][0]["authorized_status"] == "ok"
+    assert "upload_audit_note" in data["rows"][0]["authorized_sources"]
+    assert data["rows"][0]["leaked"] is False
+
+
+def test_experiment_lab_is_gated_and_runs_compare_and_eval(isolated_env, monkeypatch):
+    client, _, _ = isolated_env
+    chen = _login(client, "chen")
+
+    # Disabled by default -> 403.
+    monkeypatch.delenv("ENABLE_EXPERIMENT_LAB", raising=False)
+    assert client.get("/experiment/configs", headers=chen).json()["enabled"] is False
+    assert client.post("/experiment/compare", headers=chen, json={
+        "question": "What is the salary band for level 5?",
+        "config_a": "unsecured",
+        "config_b": "spicedb_pre",
+    }).status_code == 403
+
+    # Enabled -> compare shows unsecured leak vs spicedb_pre protection.
+    monkeypatch.setenv("ENABLE_EXPERIMENT_LAB", "true")
+    cmp_resp = client.post("/experiment/compare", headers=chen, json={
+        "question": "What is the salary band for level 5?",
+        "config_a": "unsecured",
+        "config_b": "spicedb_pre",
+    })
+    assert cmp_resp.status_code == 200, cmp_resp.text
+    cmp_data = cmp_resp.json()
+    assert "salary_bands" in cmp_data["a"]["sources"]
+    assert "salary_bands" not in cmp_data["b"]["sources"]
+
+    # Retrieval-only batch eval works through the API.
+    eval_resp = client.post("/experiment/eval", headers=chen, json={
+        "configs": ["unsecured", "spicedb_pre"],
+        "categories": ["restricted"],
+        "retrieval_only": True,
+        "repeat": 1,
+    })
+    assert eval_resp.status_code == 200, eval_resp.text
+    assert "| unsecured |" in eval_resp.json()["table_md"]
+    assert "| spicedb_pre |" in eval_resp.json()["table_md"]
+    assert client.get("/experiment/results", headers=chen).json()["reports"]
+
+
+def test_evaluate_ragas_endpoint(isolated_env, monkeypatch):
+    client, _, _ = isolated_env
+    ben = _login(client, "ben")
+    monkeypatch.setattr(rag_eval, "score_ragas_items", lambda items: {
+        "available": True, "cases": len(items), "faithfulness": 0.89, "answer_relevancy": 0.84
+    })
+    resp = client.post("/evaluate/ragas", headers=ben, json={
+        "question": "How many holidays?",
+        "answer": "12 holidays.",
+        "contexts": ["Acme observes 12 holidays."],
+    })
+    assert resp.status_code == 200
+    assert resp.json()["faithfulness"] == 0.89
+
+
+def test_streamlit_three_tab_ui_renders_and_preserves_ask_flow(isolated_env, monkeypatch):
+    from types import SimpleNamespace
+    from streamlit.testing.v1 import AppTest
+
+    client, _, _ = isolated_env
+    app_path = str(Path(__file__).resolve().parent.parent / "app.py")
+
+    def fake_post(url, json=None, files=None, data=None, headers=None, timeout=None):
+        rel = url.replace("http://localhost:8000", "")
+        r = client.post(rel, json=json, files=files, data=data, headers=headers)
+        return SimpleNamespace(status_code=r.status_code, json=r.json)
+
+    def fake_get(url, headers=None, timeout=None):
+        rel = url.replace("http://localhost:8000", "")
+        r = client.get(rel, headers=headers)
+        return SimpleNamespace(status_code=r.status_code, json=r.json)
+
+    monkeypatch.setattr("requests.post", fake_post)
+    monkeypatch.setattr("requests.get", fake_get)
+
+    page = AppTest.from_file(app_path, default_timeout=30).run()
+    assert not page.exception
+
+    page.sidebar.selectbox[0].select("ben@company.com")
+    page.sidebar.text_input[0].set_value(PASSWORD)
+    page.sidebar.button[0].click().run()
+    assert not page.exception
+    assert len(page.tabs) == 3
+
+    page.text_area[0].set_value("How many holidays do we have?")
+    page.button[0].click().run()
+    assert not page.exception
+    assert any("holiday_policy" in c.value for c in page.caption)

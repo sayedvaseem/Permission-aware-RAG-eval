@@ -1,0 +1,6 @@
+services:
+  spicedb:
+    image: authzed/spicedb:latest
+    command: serve --grpc-preshared-key "${SPICEDB_TOKEN:-devkey}" --datastore-engine memory
+    ports:
+      - "50051:50051"

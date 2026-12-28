@@ -1,0 +1,28 @@
+# permissions
+authzed
+# your RAG pipeline
+chromadb
+langchain-core
+langchain-community
+langchain-chroma
+langchain-text-splitters
+langchain-cohere
+langchain-docling
+docling-slim[format-pdf-docling]
+pypdf
+openai          # SDK used to talk to Groq (OpenAI-compatible)
+openpyxl
+python-dotenv
+# optional/live Ragas scoring
+ragas
+datasets
+langchain-openai
+# login, API and demo page
+pyjwt
+fastapi
+uvicorn
+requests
+streamlit
+# tests
+pytest
+httpx

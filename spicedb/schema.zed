@@ -1,0 +1,25 @@
+definition user {}
+
+definition team {
+    relation member: user
+}
+
+definition document {
+    // A viewer can be one user, every user (public), or all members of a team.
+    relation viewer: user | user:* | team#member
+
+    // The documents this one was written from (for example, notes that quote a salary file).
+    relation derived_from: document
+
+    // Written for every document that has no sources. See view_with_lineage below.
+    relation no_sources: user:*
+
+    // Plain document permission: only the document's own viewers matter.
+    permission view = viewer
+
+    // Inherited restrictions: you must be a viewer of the document AND be able to view
+    // EVERY document it was derived from (and theirs, and so on).
+    // A document with no sources passes through the marker; a document with sources must
+    // pass the .all() check. A document with neither is invisible (it fails closed).
+    permission view_with_lineage = (viewer & no_sources) + (viewer & derived_from.all(view_with_lineage))
+}

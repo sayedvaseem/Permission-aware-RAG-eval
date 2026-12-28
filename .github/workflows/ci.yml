@@ -1,0 +1,47 @@
+name: Secure RAG CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  test-and-leak-check:
+    runs-on: ubuntu-latest
+
+    services:
+      spicedb:
+        image: authzed/spicedb:latest
+        ports:
+          - 50051:50051
+        options: >-
+          --entrypoint ""
+        env:
+          SPICEDB_GRPC_PRESHARED_KEY: devkey
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify generated corpus and eval cases are in sync
+        run: python corpus_generator.py --check
+
+      - name: Run full test suite (fails on any permission or leakage regression)
+        env:
+          SPICEDB_ENDPOINT: localhost:50051
+          SPICEDB_TOKEN: devkey
+          JWT_SECRET: ci-test-secret-key-that-is-over-32-characters
+          DEMO_PASSWORD: ci-demo-password
+        run: |
+          docker run --rm --network host -e SPICEDB_GRPC_PRESHARED_KEY=devkey authzed/spicedb:latest version || true
+          python -m pytest -v
