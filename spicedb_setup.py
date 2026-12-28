@@ -31,7 +31,10 @@ from authzed.api.v1 import (
     RelationshipFilter,
     RelationshipUpdate,
     SubjectReference,
+<<<<<<< HEAD
     SyncClient,
+=======
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     WriteRelationshipsRequest,
     WriteSchemaRequest,
 )
@@ -49,7 +52,10 @@ SPICEDB_ENDPOINT = os.getenv("SPICEDB_ENDPOINT", "localhost:50051")
 SPICEDB_TOKEN = os.getenv("SPICEDB_TOKEN", "devkey")  # local development key only
 SCHEMA_PATH = Path("spicedb/schema.zed")
 GROUND_TRUTH_PATH = Path("data/ground_truth.json")
+<<<<<<< HEAD
 UPLOADS_METADATA_PATH = Path(os.getenv("UPLOADS_METADATA_PATH", "data/uploads.json"))
+=======
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 BULK_BATCH_SIZE = 500
 
 logging.basicConfig(
@@ -66,6 +72,7 @@ FULLY_CONSISTENT = Consistency(fully_consistent=True)
 # Helpers
 # -----------------------------------------------------------------------------
 
+<<<<<<< HEAD
 def load_uploads(path: Optional[Path] = None) -> List[dict]:
     uploads_path = path or Path(os.getenv("UPLOADS_METADATA_PATH", str(UPLOADS_METADATA_PATH)))
     if not uploads_path.exists():
@@ -93,6 +100,14 @@ def load_ground_truth(path: Path = GROUND_TRUTH_PATH) -> dict:
 
 def get_client() -> Client:
     return SyncClient(SPICEDB_ENDPOINT, insecure_bearer_token_credentials(SPICEDB_TOKEN))
+=======
+def load_ground_truth(path: Path = GROUND_TRUTH_PATH) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def get_client() -> Client:
+    return Client(SPICEDB_ENDPOINT, insecure_bearer_token_credentials(SPICEDB_TOKEN))
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
 
 def ref(object_type: str, object_id: str) -> ObjectReference:
@@ -112,6 +127,7 @@ def write_schema(client: Client) -> None:
     logger.info("Schema written from %s", SCHEMA_PATH)
 
 
+<<<<<<< HEAD
 def _document_relationships(doc: dict) -> List[Relationship]:
     relationships: List[Relationship] = []
     for viewer in doc["viewers"]:
@@ -151,14 +167,19 @@ def _document_relationships(doc: dict) -> List[Relationship]:
     return relationships
 
 
+=======
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 def build_relationships(ground_truth: dict) -> List[Relationship]:
     """Turn ground_truth.json into SpiceDB relationships.
 
         team:engineering#member@user:chen
         document:api_roadmap#viewer@team:sales#member
         document:holiday_policy#viewer@user:*
+<<<<<<< HEAD
         document:eng_offsite_notes#derived_from@document:salary_bands
         document:holiday_policy#no_sources@user:*
+=======
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     """
     relationships: List[Relationship] = []
 
@@ -171,11 +192,33 @@ def build_relationships(ground_truth: dict) -> List[Relationship]:
             ))
 
     for doc in ground_truth["documents"]:
+<<<<<<< HEAD
         relationships.extend(_document_relationships(doc))
+=======
+        for viewer in doc["viewers"]:
+            if viewer == "public":
+                subject = user_subject("*")
+            elif viewer.startswith("team:"):
+                subject = SubjectReference(
+                    object=ref("team", viewer.split(":", 1)[1]),
+                    optional_relation="member",
+                )
+            elif viewer.startswith("user:"):
+                subject = user_subject(viewer.split(":", 1)[1])
+            else:
+                raise ValueError(f"Unknown viewer format {viewer!r} in {doc['doc_id']}")
+
+            relationships.append(Relationship(
+                resource=ref("document", doc["doc_id"]),
+                relation="viewer",
+                subject=subject,
+            ))
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
     return relationships
 
 
+<<<<<<< HEAD
 def delete_document_relationships(client: Client, doc_id: str) -> None:
     client.DeleteRelationships(DeleteRelationshipsRequest(
         relationship_filter=RelationshipFilter(resource_type="document", optional_resource_id=doc_id)
@@ -194,6 +237,8 @@ def sync_document_relationships(client: Client, doc: dict) -> int:
     return len(rels)
 
 
+=======
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 def write_relationships(client: Client, ground_truth: dict) -> int:
     relationships = build_relationships(ground_truth)
     # TOUCH = create or update, so running this twice is safe.
@@ -201,8 +246,12 @@ def write_relationships(client: Client, ground_truth: dict) -> int:
         RelationshipUpdate(operation=RelationshipUpdate.Operation.OPERATION_TOUCH, relationship=rel)
         for rel in relationships
     ]
+<<<<<<< HEAD
     for start in range(0, len(updates), BULK_BATCH_SIZE):
         client.WriteRelationships(WriteRelationshipsRequest(updates=updates[start:start + BULK_BATCH_SIZE]))
+=======
+    client.WriteRelationships(WriteRelationshipsRequest(updates=updates))
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     logger.info("Wrote %d relationships", len(relationships))
     return len(relationships)
 
@@ -219,6 +268,7 @@ def reset_relationships(client: Client) -> None:
 # 2. Expected access, computed WITHOUT SpiceDB
 # -----------------------------------------------------------------------------
 
+<<<<<<< HEAD
 def expected_access(ground_truth: dict, lineage: bool = False) -> Dict[str, Set[str]]:
     """For each user, the set of documents they should be able to view.
 
@@ -264,6 +314,28 @@ def expected_access(ground_truth: dict, lineage: bool = False) -> Dict[str, Set[
     for doc_id, viewers in per_doc.items():
         for user in viewers:
             access[user].add(doc_id)
+=======
+def expected_access(ground_truth: dict) -> Dict[str, Set[str]]:
+    """For each user, the set of documents they should be able to view.
+
+    This is plain Python over the JSON file. It is the answer key for both the
+    SpiceDB verification and the leakage evaluation later.
+    """
+    users = list(ground_truth["users"])
+    access: Dict[str, Set[str]] = {user: set() for user in users}
+
+    for doc in ground_truth["documents"]:
+        for viewer in doc["viewers"]:
+            if viewer == "public":
+                allowed = set(users)
+            elif viewer.startswith("team:"):
+                allowed = set(ground_truth["teams"][viewer.split(":", 1)[1]])
+            else:
+                allowed = {viewer.split(":", 1)[1]}
+            for user in allowed:
+                access[user].add(doc["doc_id"])
+
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     return access
 
 
@@ -271,6 +343,7 @@ def expected_access(ground_truth: dict, lineage: bool = False) -> Dict[str, Set[
 # 3. What SpiceDB says
 # -----------------------------------------------------------------------------
 
+<<<<<<< HEAD
 def spicedb_check_access(client: Client, users: List[str], doc_ids: List[str],
                          permission: str = "view") -> Dict[str, Set[str]]:
     """Ask SpiceDB 'can user <permission> document?' for every pair (bulk check)."""
@@ -278,6 +351,14 @@ def spicedb_check_access(client: Client, users: List[str], doc_ids: List[str],
         CheckBulkPermissionsRequestItem(
             resource=ref("document", doc_id),
             permission=permission,
+=======
+def spicedb_check_access(client: Client, users: List[str], doc_ids: List[str]) -> Dict[str, Set[str]]:
+    """Ask SpiceDB 'can user view document?' for every pair (bulk check)."""
+    items = [
+        CheckBulkPermissionsRequestItem(
+            resource=ref("document", doc_id),
+            permission="view",
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
             subject=user_subject(user),
         )
         for user in users
@@ -299,14 +380,22 @@ def spicedb_check_access(client: Client, users: List[str], doc_ids: List[str],
     return access
 
 
+<<<<<<< HEAD
 def spicedb_lookup_access(client: Client, users: List[str], permission: str = "view") -> Dict[str, Set[str]]:
+=======
+def spicedb_lookup_access(client: Client, users: List[str]) -> Dict[str, Set[str]]:
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     """Ask SpiceDB 'which documents can this user view?' (used for pre-filtering)."""
     access: Dict[str, Set[str]] = {}
     for user in users:
         responses = client.LookupResources(LookupResourcesRequest(
             consistency=FULLY_CONSISTENT,
             resource_object_type="document",
+<<<<<<< HEAD
             permission=permission,
+=======
+            permission="view",
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
             subject=user_subject(user),
         ))
         access[user] = {response.resource_object_id for response in responses}
@@ -318,6 +407,7 @@ def spicedb_lookup_access(client: Client, users: List[str], permission: str = "v
 # -----------------------------------------------------------------------------
 
 def verify(client: Client, ground_truth: dict) -> bool:
+<<<<<<< HEAD
     """Check SpiceDB against the answer key for BOTH permissions:
     view (own viewers only) and view_with_lineage (inherited restrictions)."""
     users = list(ground_truth["users"])
@@ -342,6 +432,31 @@ def verify(client: Client, ground_truth: dict) -> bool:
     if ok:
         logger.info("VERIFIED: SpiceDB matches ground truth for all %d user/document pairs "
                     "(both permissions, bulk check and lookup)", len(users) * len(doc_ids))
+=======
+    users = list(ground_truth["users"])
+    doc_ids = [doc["doc_id"] for doc in ground_truth["documents"]]
+    expected = expected_access(ground_truth)
+
+    sources = {
+        "bulk check": spicedb_check_access(client, users, doc_ids),
+        "lookup": spicedb_lookup_access(client, users),
+    }
+
+    ok = True
+    for name, actual in sources.items():
+        for user in users:
+            leaked = sorted(actual[user] - expected[user])
+            missing = sorted(expected[user] - actual[user])
+            if leaked or missing:
+                ok = False
+                logger.error("[%s] %s: should NOT see %s, should see but cannot %s",
+                             name, user, leaked, missing)
+
+    pairs = len(users) * len(doc_ids)
+    if ok:
+        logger.info("VERIFIED: SpiceDB matches ground truth for all %d user/document pairs "
+                    "(bulk check and lookup)", pairs)
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     return ok
 
 

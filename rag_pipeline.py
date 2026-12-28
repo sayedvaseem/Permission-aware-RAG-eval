@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+<<<<<<< HEAD
 import math
 import os
 import re
@@ -12,6 +13,11 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+=======
+import os
+from pathlib import Path
+from typing import Any, List, Optional, Set, Tuple
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
 import chromadb
 import openpyxl
@@ -23,7 +29,11 @@ from langchain_docling.loader import ExportType
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_cohere import CohereEmbeddings
 from langchain_chroma import Chroma
+<<<<<<< HEAD
 from openai import APIStatusError, OpenAI
+=======
+from langchain_google_genai import ChatGoogleGenerativeAI
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
 
 # -----------------------------------------------------------------------------
@@ -36,12 +46,17 @@ DOCUMENTS_DIR = Path(os.getenv("DOCUMENTS_DIR", "documents"))
 CHROMA_DIR = Path(os.getenv("CHROMA_DIR", "db/chrom_db"))
 COLLECTION_NAME = os.getenv("CHROMA_COLLECTION", "enterprise_docs")
 COHERE_EMBEDDING_MODEL = os.getenv("COHERE_EMBEDDING_MODEL", "embed-v5.0-pro")
+<<<<<<< HEAD
 COHERE_RERANK_MODEL = os.getenv("COHERE_RERANK_MODEL", "rerank-v5.0-pro")
 COHERE_TIMEOUT_SECONDS = float(os.getenv("COHERE_TIMEOUT_SECONDS", "15"))
 COHERE_MAX_RETRIES = int(os.getenv("COHERE_MAX_RETRIES", "4"))
 LLM_MODEL = os.getenv("LLM_MODEL", "")
 TOP_K = int(os.getenv("RAG_TOP_K", "3"))
 RERANK_FETCH_K = int(os.getenv("RAG_RERANK_CANDIDATES", "15"))
+=======
+LLM_MODEL = os.getenv("LLM_MODEL", "")
+TOP_K = int(os.getenv("RAG_TOP_K", "3"))
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 SPICEDB_ENDPOINT = os.getenv("SPICEDB_ENDPOINT", "localhost:50051")
 GROUND_TRUTH_PATH = Path(os.getenv("GROUND_TRUTH_PATH", "data/ground_truth.json"))
 
@@ -62,7 +77,10 @@ logging.basicConfig(
 logger = logging.getLogger("enterprise-rag")
 
 _vector_store: Optional[Chroma] = None
+<<<<<<< HEAD
 _keyword_index: Any = None
+=======
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 _spicedb_client: Any = None
 
 
@@ -75,6 +93,7 @@ def get_embeddings() -> CohereEmbeddings:
     """Return the same embedding model for indexing and querying."""
     if not os.getenv("COHERE_API_KEY"):
         raise RuntimeError("COHERE_API_KEY is missing. Add it to your .env file.")
+<<<<<<< HEAD
     return CohereEmbeddings(
         model=COHERE_EMBEDDING_MODEL,
         request_timeout=COHERE_TIMEOUT_SECONDS,
@@ -92,6 +111,9 @@ def get_reranker(top_n: int = TOP_K):
 
     client = cohere.ClientV2(api_key, timeout=COHERE_TIMEOUT_SECONDS)
     return CohereRerank(client=client, model=COHERE_RERANK_MODEL, top_n=top_n)
+=======
+    return CohereEmbeddings(model="embed-v5.0-pro")
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
 
 def get_spicedb_client():
@@ -104,10 +126,17 @@ def get_spicedb_client():
                 "SPICEDB_TOKEN is missing. Add it to your .env file."
             )
 
+<<<<<<< HEAD
         from authzed.api.v1 import SyncClient
         from grpcutil import insecure_bearer_token_credentials
 
         _spicedb_client = SyncClient(
+=======
+        from authzed.api.v1 import Client
+        from grpcutil import insecure_bearer_token_credentials
+
+        _spicedb_client = Client(
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
             SPICEDB_ENDPOINT,
             insecure_bearer_token_credentials(token),
         )
@@ -115,6 +144,7 @@ def get_spicedb_client():
 
 
 
+<<<<<<< HEAD
 GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 
@@ -192,6 +222,43 @@ def wait_for_rate_limit() -> None:
             time.sleep(wait)
         _last_llm_call = time.monotonic()
 
+=======
+from google import genai
+from google.genai import types
+
+GEMINI_MODEL = os.getenv(
+    "GEMINI_MODEL",
+    "gemini-3.8-flash"
+).strip()
+
+_gemini_client = None
+
+
+def get_llm_client():
+
+    global _gemini_client
+
+    if _gemini_client is None:
+
+        api_key = os.getenv("GEMINI_API_KEY")
+
+        if not api_key:
+            raise RuntimeError("GEMINI_API_KEY is missing")
+
+        if not GEMINI_MODEL:
+            raise RuntimeError("GEMINI_MODEL is missing")
+
+        if GEMINI_MODEL.startswith("AIza"):
+            raise RuntimeError(
+                "GEMINI_MODEL contains an API key instead of a model name."
+            )
+
+        _gemini_client = genai.Client(
+            api_key=api_key
+        )
+
+    return _gemini_client
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 # -----------------------------------------------------------------------------
 # Document IDs and metadata
 # -----------------------------------------------------------------------------
@@ -201,6 +268,7 @@ def get_doc_id(filepath: Path) -> str:
     return DOC_ID_OVERRIDES.get(filepath.name, filepath.stem)
 
 
+<<<<<<< HEAD
 def _load_merged_ground_truth() -> dict:
     import spicedb_setup
 
@@ -234,11 +302,20 @@ def create_metadata(filepath: Path, file_type: str, **extra: Any) -> dict:
     doc_id = get_doc_id(filepath)
     return {
         "doc_id": doc_id,
+=======
+def create_metadata(filepath: Path, file_type: str, **extra: Any) -> dict:
+    """Create Chroma-compatible scalar metadata for each source document."""
+    return {
+        "doc_id": get_doc_id(filepath),
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
         "title": filepath.stem,
         "source": str(filepath.resolve()),
         "filename": filepath.name,
         "file_type": file_type,
+<<<<<<< HEAD
         "allowed_users": _allowed_users_metadata(doc_id),
+=======
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
         **extra,
     }
 
@@ -281,6 +358,7 @@ def load_pdf(filepath: Path) -> List[Document]:
         export_type=ExportType.MARKDOWN,
     )
 
+<<<<<<< HEAD
     try:
         loaded_documents = loader.load()
     except ImportError as exc:
@@ -302,6 +380,9 @@ def load_pdf(filepath: Path) -> List[Document]:
             return []
         return [Document(page_content=combined, metadata=create_metadata(filepath, "pdf"))]
 
+=======
+    loaded_documents = loader.load()
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     documents: List[Document] = []
 
     for loaded in loaded_documents:
@@ -465,8 +546,12 @@ def create_vector_store(
     chunks: List[Document],
     reset_collection: bool = True,
 ) -> Chroma:
+<<<<<<< HEAD
     global _vector_store, _keyword_index
     _keyword_index = None
+=======
+    global _vector_store
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
     CHROMA_DIR.mkdir(parents=True, exist_ok=True)
     if reset_collection:
@@ -521,7 +606,11 @@ def check_documents_against_ground_truth(documents: List[Document]) -> None:
         logger.warning("Ground truth file not found at %s; skipping check", GROUND_TRUTH_PATH)
         return
 
+<<<<<<< HEAD
     known = {doc["doc_id"] for doc in _load_merged_ground_truth()["documents"]}
+=======
+    known = {doc["doc_id"] for doc in json.loads(GROUND_TRUTH_PATH.read_text())["documents"]}
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     found = {str(doc.metadata["doc_id"]) for doc in documents}
 
     if found - known:
@@ -540,6 +629,7 @@ def ingest_documents() -> Chroma:
     return create_vector_store(chunks, reset_collection=True)
 
 
+<<<<<<< HEAD
 def remove_document(doc_id: str) -> int:
     """Delete all indexed chunks for a removed document without rebuilding the store."""
     global _keyword_index
@@ -579,12 +669,26 @@ def upsert_document(filepath: Path) -> int:
 # -----------------------------------------------------------------------------
 # 7. LLM answer generation
 # -----------------------------------------------------------------------------
+=======
+# -----------------------------------------------------------------------------
+# 7. LLM answer generation
+# -----------------------------------------------------------------------------
+from google.genai import errors
+
+
+
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 def generate_answer(context: str, question: str) -> str:
 
     client = get_llm_client()
 
+<<<<<<< HEAD
     primary_model = GROQ_MODEL
     fallback_model = os.getenv("GROQ_FALLBACK_MODEL")
+=======
+    primary_model = os.getenv("GEMINI_MODEL")
+    fallback_model = os.getenv("GEMINI_FALLBACK_MODEL")
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
     models = list(dict.fromkeys(
         model for model in [primary_model, fallback_model]
@@ -598,6 +702,7 @@ def generate_answer(context: str, question: str) -> str:
         try:
             print(f"\nGenerating response using: {model}")
 
+<<<<<<< HEAD
             wait_for_rate_limit()
 
             response = client.chat.completions.create(
@@ -607,6 +712,15 @@ def generate_answer(context: str, question: str) -> str:
                     {
                         "role": "system",
                         "content": f"""
+=======
+            response = client.models.generate_content(
+                model=model,
+
+                contents=question,
+
+                config=types.GenerateContentConfig(
+                    system_instruction=f"""
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
                     You are a helpful enterprise document assistant.
 
                     Answer using only the provided context.
@@ -618,6 +732,7 @@ def generate_answer(context: str, question: str) -> str:
                     Context:
                     {context}
                     """,
+<<<<<<< HEAD
                     },
                     {"role": "user", "content": question},
                 ],
@@ -665,6 +780,26 @@ def generate_answer(context: str, question: str) -> str:
             # 500/502/503 = the service is having trouble: try the fallback model.
             # Anything else (429 rate limit, 413 request too large, 401 bad key, ...) is raised.
             if e.status_code not in (500, 502, 503):
+=======
+
+                    temperature=0.7,
+                    max_output_tokens=500
+                )
+            )
+
+            if not response.text:
+                raise RuntimeError(
+                    "Gemini returned an empty response."
+                )
+
+            print(f"Response generated successfully using {model}")
+
+            return response.text
+
+        except errors.ServerError as e:
+
+            if getattr(e, "code", None) != 503:
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
                 raise
 
             last_error = e
@@ -675,14 +810,20 @@ def generate_answer(context: str, question: str) -> str:
                 print("Trying fallback model...")
 
     raise RuntimeError(
+<<<<<<< HEAD
         "All configured LLM models are temporarily unavailable."
     ) from last_error
 
 
+=======
+        "All configured Gemini models are temporarily unavailable."
+    ) from last_error
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 # -----------------------------------------------------------------------------
 # 8. Unsecured RAG (demo baseline only)
 # -----------------------------------------------------------------------------
 
+<<<<<<< HEAD
 # Why a request ended the way it did. The API and the UI show a different message for each.
 STATUS_OK = "ok"                          # answered from documents the user may view
 STATUS_DENIED = "denied"                  # permissions removed everything
@@ -700,11 +841,16 @@ def build_result(
     output_check_passed: Optional[bool] = None,
     output_check_reason: str = "",
 ):
+=======
+def build_result(answer: str, retrieved_docs: List[Document],
+                 context_docs: List[Document], return_details: bool):
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     """Return the plain answer, or (for evaluation) a dict that also lists which
     documents were retrieved and which ones were actually given to the LLM."""
     if not return_details:
         return answer
     return {
+<<<<<<< HEAD
         "status": status,
         "answer": answer,
         "retrieved_doc_ids": sorted({str(d.metadata["doc_id"]) for d in retrieved_docs}),
@@ -714,6 +860,11 @@ def build_result(
         "output_check_passed": output_check_passed,
         "output_check_reason": output_check_reason,
         "token_usage": get_last_llm_usage() if status == STATUS_OK else {},
+=======
+        "answer": answer,
+        "retrieved_doc_ids": sorted({str(d.metadata["doc_id"]) for d in retrieved_docs}),
+        "context_doc_ids": sorted({str(d.metadata["doc_id"]) for d in context_docs}),
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     }
 
 
@@ -723,7 +874,11 @@ def query_rag(question: str, user_id: str = "", return_details: bool = False):
     retrieved_docs = vector_store.similarity_search(question, k=TOP_K)
 
     if not retrieved_docs:
+<<<<<<< HEAD
         return build_result("No relevant documents were found.", [], [], return_details, STATUS_NO_RESULTS)
+=======
+        return build_result("No relevant documents were found.", [], [], return_details)
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
     logger.info("Unsecured query=%r user=%s chunks=%d", question, user_id, len(retrieved_docs))
     context = "\n\n".join(doc.page_content for doc in retrieved_docs)
@@ -732,13 +887,18 @@ def query_rag(question: str, user_id: str = "", return_details: bool = False):
 
 
 # -----------------------------------------------------------------------------
+<<<<<<< HEAD
 # 9. Authorization (SpiceDB and local metadata baseline)
+=======
+# 9. SpiceDB authorization
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 # -----------------------------------------------------------------------------
 
 DENIED_MESSAGE = (
     "I don't have access to sufficient information to answer this question. "
     "You may not have permission to view the relevant documents."
 )
+<<<<<<< HEAD
 NO_RESULTS_MESSAGE = "No relevant documents were found."
 UNVERIFIED_MESSAGE = (
     "I cannot verify your document permissions right now, so I cannot answer this request."
@@ -749,6 +909,11 @@ INJECTION_BLOCKED_MESSAGE = (
 OUTPUT_CHECK_BLOCKED_MESSAGE = (
     "I cannot provide this answer because its citations or content failed the output verification check."
 )
+=======
+UNVERIFIED_MESSAGE = (
+    "I cannot verify your document permissions right now, so I cannot answer this request."
+)
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
 
 class AuthorizationError(Exception):
@@ -761,11 +926,15 @@ def _user_subject(user_id: str):
     return SubjectReference(object=ObjectReference(object_type="user", object_id=user_id))
 
 
+<<<<<<< HEAD
 PERMISSION_VIEW = "view"                          # the document's own viewers only
 PERMISSION_VIEW_WITH_LINEAGE = "view_with_lineage"  # also needs access to every source document
 
 
 def check_document_access(user_id: str, doc_ids: List[str], permission: str = PERMISSION_VIEW) -> Set[str]:
+=======
+def check_document_access(user_id: str, doc_ids: List[str]) -> Set[str]:
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     """Return the document IDs that SpiceDB confirms this user can view.
 
     One bulk call checks all documents. Used for POST-filtering: search first,
@@ -788,7 +957,11 @@ def check_document_access(user_id: str, doc_ids: List[str], permission: str = PE
     items = [
         CheckBulkPermissionsRequestItem(
             resource=ObjectReference(object_type="document", object_id=doc_id),
+<<<<<<< HEAD
             permission=permission,
+=======
+            permission="view",
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
             subject=subject,
         )
         for doc_id in doc_ids
@@ -821,7 +994,11 @@ def check_document_access(user_id: str, doc_ids: List[str], permission: str = PE
     return authorized
 
 
+<<<<<<< HEAD
 def list_accessible_documents(user_id: str, permission: str = PERMISSION_VIEW) -> List[str]:
+=======
+def list_accessible_documents(user_id: str) -> List[str]:
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     """Return every document ID this user can view (SpiceDB LookupResources).
 
     Used for PRE-filtering: ask who may see what first, then search only inside
@@ -837,7 +1014,11 @@ def list_accessible_documents(user_id: str, permission: str = PERMISSION_VIEW) -
             LookupResourcesRequest(
                 consistency=Consistency(fully_consistent=True),
                 resource_object_type="document",
+<<<<<<< HEAD
                 permission=permission,
+=======
+                permission="view",
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
                 subject=_user_subject(user_id),
             )
         )
@@ -846,6 +1027,7 @@ def list_accessible_documents(user_id: str, permission: str = PERMISSION_VIEW) -
         raise AuthorizationError(f"SpiceDB lookup failed: {exc}") from exc
 
 
+<<<<<<< HEAD
 def _user_permitted_by_metadata_value(allowed_users_value: str, user_id: str) -> bool:
     if allowed_users_value == "*":
         return True
@@ -1208,6 +1390,8 @@ def check_post_generation_injection(
     return True, "ok"
 
 
+=======
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 # -----------------------------------------------------------------------------
 # 10. Secured RAG
 # -----------------------------------------------------------------------------
@@ -1217,6 +1401,7 @@ def retrieve_post_filtered(
     question: str,
     user_id: str,
     fetch_k: Optional[int] = None,
+<<<<<<< HEAD
     permission: str = PERMISSION_VIEW,
     authz_mode: str = "spicedb",
     search_mode: str = "dense",
@@ -1226,6 +1411,17 @@ def retrieve_post_filtered(
     default_k = RERANK_FETCH_K if rerank else TOP_K
     k = max(fetch_k or default_k, TOP_K)
     retrieved_docs = _search_chunks(vector_store, question, k=k, search_mode=search_mode)
+=======
+) -> Tuple[List[Document], List[Document]]:
+    """Search first, then drop chunks of documents the user may not view.
+
+    fetch_k > TOP_K fetches extra candidates so that restricted documents
+    do not use up the slots meant for allowed ones.
+    Returns (everything retrieved, chunks the user may see).
+    """
+    k = max(fetch_k or TOP_K, TOP_K)
+    retrieved_docs = vector_store.similarity_search(question, k=k)
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
     # Fail early if any retrieved chunk is missing the document ID.
     for doc in retrieved_docs:
@@ -1233,28 +1429,39 @@ def retrieve_post_filtered(
             raise ValueError(f"Retrieved chunk is missing doc_id metadata: {doc.metadata}")
 
     doc_ids = sorted({str(doc.metadata["doc_id"]) for doc in retrieved_docs})
+<<<<<<< HEAD
     if authz_mode == "metadata":
         authorized_doc_ids = _metadata_allowed_docs(vector_store, user_id) & set(doc_ids)
     else:
         authorized_doc_ids = check_document_access(user_id, doc_ids, permission)
     logger.info("Post-filter (%s) user=%s: authorized %d of %d candidate documents",
                 authz_mode, user_id, len(authorized_doc_ids), len(doc_ids))
+=======
+    authorized_doc_ids = check_document_access(user_id, doc_ids)
+    logger.info("Post-filter user=%s: SpiceDB authorized %d of %d candidate documents",
+                user_id, len(authorized_doc_ids), len(doc_ids))
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
     allowed_docs = [
         doc for doc in retrieved_docs
         if str(doc.metadata["doc_id"]) in authorized_doc_ids
     ]
+<<<<<<< HEAD
     if rerank and allowed_docs:
         allowed_docs = rerank_documents(allowed_docs, question, top_n=TOP_K)
     else:
         allowed_docs = allowed_docs[:TOP_K]
     return retrieved_docs, allowed_docs, len(authorized_doc_ids)
+=======
+    return retrieved_docs, allowed_docs[:TOP_K]
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
 
 def retrieve_pre_filtered(
     vector_store: Chroma,
     question: str,
     user_id: str,
+<<<<<<< HEAD
     permission: str = PERMISSION_VIEW,
     authz_mode: str = "spicedb",
     search_mode: str = "dense",
@@ -1275,6 +1482,23 @@ def retrieve_pre_filtered(
     docs = _search_chunks(vector_store, question, k=k, search_mode=search_mode, allowed_ids=allowed_ids)
     final_docs = rerank_documents(docs, question, top_n=TOP_K) if (rerank and docs) else docs[:TOP_K]
     return docs, final_docs, len(allowed_ids)
+=======
+) -> Tuple[List[Document], List[Document]]:
+    """Ask SpiceDB what the user may view first, then search only inside that set."""
+    allowed_ids = list_accessible_documents(user_id)
+    logger.info("Pre-filter user=%s: SpiceDB lists %d viewable documents", user_id, len(allowed_ids))
+
+    if not allowed_ids:
+        # Chroma rejects an empty $in list, and there is nothing to search anyway.
+        return [], []
+
+    docs = vector_store.similarity_search(
+        question,
+        k=TOP_K,
+        filter={"doc_id": {"$in": allowed_ids}},
+    )
+    return docs, docs
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
 
 def query_rag_secured(
@@ -1283,6 +1507,7 @@ def query_rag_secured(
     filter_stage: str = "post",
     fetch_k: Optional[int] = None,
     return_details: bool = False,
+<<<<<<< HEAD
     inherit_restrictions: bool = False,
     authz_mode: str = "spicedb",
     search_mode: str = "dense",
@@ -1294,11 +1519,20 @@ def query_rag_secured(
 ):
     """Retrieve only what the user may see, then call the LLM.
 
+=======
+):
+    """Retrieve only what the user may see, then call the LLM.
+
+    filter_stage="post": search, then check permissions (optionally fetch_k > TOP_K).
+    filter_stage="pre":  list the user's documents, then search only those.
+
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     IMPORTANT: user_id must come from a verified login on the server. Never take
     it from the question text or from anything the client can simply claim.
     """
     if filter_stage not in ("pre", "post"):
         raise ValueError("filter_stage must be 'pre' or 'post'")
+<<<<<<< HEAD
     if authz_mode not in ("spicedb", "metadata"):
         raise ValueError("authz_mode must be 'spicedb' or 'metadata'")
 
@@ -1488,6 +1722,28 @@ def answer_question(
         inherit_restrictions=config.inherit_restrictions,
         **extra,
     )
+=======
+
+    vector_store = get_vector_store()
+    logger.info("Secured query=%r user=%s stage=%s", question, user_id, filter_stage)
+
+    try:
+        if filter_stage == "pre":
+            retrieved_docs, allowed_docs = retrieve_pre_filtered(vector_store, question, user_id)
+        else:
+            retrieved_docs, allowed_docs = retrieve_post_filtered(vector_store, question, user_id, fetch_k)
+    except AuthorizationError:
+        logger.exception("SpiceDB authorization failed; denying the request")
+        return build_result(UNVERIFIED_MESSAGE, [], [], return_details)
+
+    if not allowed_docs:
+        return build_result(DENIED_MESSAGE, retrieved_docs, [], return_details)
+
+    # Only authorized chunk text is passed to the LLM.
+    context = "\n\n".join(doc.page_content for doc in allowed_docs)
+    answer = generate_answer(context, question)
+    return build_result(answer, retrieved_docs, allowed_docs, return_details)
+>>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
 
 # -----------------------------------------------------------------------------
