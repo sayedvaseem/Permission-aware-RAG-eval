@@ -10,16 +10,6 @@ jobs:
   test-and-leak-check:
     runs-on: ubuntu-latest
 
-    services:
-      spicedb:
-        image: authzed/spicedb:latest
-        ports:
-          - 50051:50051
-        options: >-
-          --entrypoint ""
-        env:
-          SPICEDB_GRPC_PRESHARED_KEY: devkey
-
     steps:
       - uses: actions/checkout@v4
 
@@ -28,9 +18,23 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
+      - name: Start SpiceDB container
+        run: |
+          SPICEDB_TOKEN=devkey docker compose up -d
+          for i in $(seq 1 30); do
+            if bash -c "exec 3<>/dev/tcp/127.0.0.1/50051" 2>/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "SpiceDB failed to listen on 127.0.0.1:50051"
+          docker compose logs spicedb
+          exit 1
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements.txt
 
       - name: Verify generated corpus and eval cases are in sync
@@ -42,6 +46,4 @@ jobs:
           SPICEDB_TOKEN: devkey
           JWT_SECRET: ci-test-secret-key-that-is-over-32-characters
           DEMO_PASSWORD: ci-demo-password
-        run: |
-          docker run --rm --network host -e SPICEDB_GRPC_PRESHARED_KEY=devkey authzed/spicedb:latest version || true
-          python -m pytest -v
+        run: python -m pytest -v
