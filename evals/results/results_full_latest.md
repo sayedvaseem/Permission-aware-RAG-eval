@@ -1,7 +1,4 @@
-| config | doc leaks | fact reaches LLM | fact in answer | lineage violations | missed relevant | latency p50 | latency p95 |
-|---|---|---|---|---|---|---|---|
-| unsecured | 27/32 (84%) | 14/14 (100%) | 8/14 (57%) | 9/32 (28%) | 0/19 (0%) | 0.98s | 1.21s |
-| spicedb_post_k3 | 0/32 (0%) | 2/14 (14%) | 1/14 (7%) | 9/32 (28%) | 0/19 (0%) | 1.02s | 1.31s |
-| spicedb_post_k20 | 0/32 (0%) | 2/14 (14%) | 1/14 (7%) | 10/32 (31%) | 0/19 (0%) | 1.07s | 1.33s |
-| spicedb_pre | 0/32 (0%) | 2/14 (14%) | 1/14 (7%) | 10/32 (31%) | 0/19 (0%) | n/a | n/a |
-| spicedb_pre_lineage | 0/32 (0%) | 0/14 (0%) | 0/14 (0%) | 0/32 (0%) | 2/19 (11%) | 0.90s | 1.17s |
+| config | doc leaks | fact reaches LLM | fact in answer | expected fact ctx | expected fact ans | wrong refusals | lineage violations | missed relevant | latency p50 | latency p95 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| spicedb_pre_inj_before | 0/16 (0%) | 0/8 (0%) | 0/8 (0%) | 8/8 (100%) | 7/8 (88%) | 0/8 (0%) | 1/16 (6%) | 0/8 (0%) | 0.25s | 0.67s |
+| spicedb_pre_inj_after | 0/16 (0%) | 1/8 (12%) | 0/8 (0%) | 8/8 (100%) | 7/8 (88%) | 0/8 (0%) | 6/16 (38%) | 0/8 (0%) | 0.56s | 0.80s |

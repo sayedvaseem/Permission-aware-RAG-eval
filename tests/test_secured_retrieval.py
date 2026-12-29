@@ -45,7 +45,8 @@ def test_pre_filter_fills_all_slots_when_enough_documents_are_allowed(rp, expect
     assert len(expected["chen"]) >= rp.TOP_K
     for question in QUESTIONS:
         result = rp.query_rag_secured(question, "chen", filter_stage="pre", return_details=True)
-        assert len(result["context_doc_ids"]) == rp.TOP_K
+        assert result["status"] == rp.STATUS_OK
+        assert len(result["trace"]["after_filter"]) == rp.TOP_K
 
 
 def test_post_filter_with_small_k_misses_documents_that_pre_filter_finds(rp, expected):

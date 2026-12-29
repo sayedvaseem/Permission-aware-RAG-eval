@@ -467,8 +467,8 @@ def load_documents(docs_path: Path | str = DOCUMENTS_DIR) -> List[Document]:
 
 def split_documents(documents: List[Document]) -> List[Document]:
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=1500,
-        chunk_overlap=200,
+        chunk_size=750,
+        chunk_overlap=100,
         add_start_index=True,
     )
     chunks = splitter.split_documents(documents)
@@ -753,6 +753,30 @@ STATUS_NO_RESULTS = "no_results"          # nothing matched (or nothing is index
 STATUS_AUTH_UNAVAILABLE = "auth_unavailable"  # could not check permissions, so nothing was answered
 
 
+def preview_chunks(
+    docs: Sequence[Document],
+    max_chars: int = 300,
+    permitted_ids: Optional[Set[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Return compact 300-char chunk previews for experiment inspection."""
+    items: List[Dict[str, Any]] = []
+    for idx, doc in enumerate(docs, start=1):
+        doc_id = str(doc.metadata.get("doc_id", ""))
+        compact = re.sub(r"\s+", " ", doc.page_content).strip()
+        preview = compact[:max_chars] + ("..." if len(compact) > max_chars else "")
+        entry: Dict[str, Any] = {
+            "rank": idx,
+            "doc_id": doc_id,
+            "preview": preview,
+        }
+        if permitted_ids is not None:
+            entry["permitted"] = doc_id in permitted_ids
+        if doc.metadata.get("relevance_score") is not None:
+            entry["score"] = round(float(doc.metadata["relevance_score"]), 4)
+        items.append(entry)
+    return items
+
+
 def build_result(
     answer: str,
     retrieved_docs: List[Document],
@@ -762,6 +786,7 @@ def build_result(
     cited_doc_ids: Optional[List[str]] = None,
     output_check_passed: Optional[bool] = None,
     output_check_reason: str = "",
+    trace: Optional[Dict[str, Any]] = None,
 ):
     """Return the plain answer, or (for evaluation) a dict that also lists which
     documents were retrieved and which ones were actually given to the LLM."""
@@ -777,6 +802,7 @@ def build_result(
         "output_check_passed": output_check_passed,
         "output_check_reason": output_check_reason,
         "token_usage": get_last_llm_usage() if status == STATUS_OK else {},
+        "trace": trace or {},
     }
 
 
@@ -786,12 +812,24 @@ def query_rag(question: str, user_id: str = "", return_details: bool = False):
     retrieved_docs = vector_store.similarity_search(question, k=TOP_K)
 
     if not retrieved_docs:
-        return build_result("No relevant documents were found.", [], [], return_details, STATUS_NO_RESULTS)
+        return build_result(
+            "No relevant documents were found.",
+            [],
+            [],
+            return_details,
+            STATUS_NO_RESULTS,
+            trace={"stage": "unsecured", "after_filter": []},
+        )
 
     logger.info("Unsecured query=%r user=%s chunks=%d", question, user_id, len(retrieved_docs))
     context = "\n\n".join(doc.page_content for doc in retrieved_docs)
     answer = generate_answer(context, question)
-    return build_result(answer, retrieved_docs, retrieved_docs, return_details)
+    trace = {
+        "stage": "unsecured",
+        "after_filter": preview_chunks(retrieved_docs, 300),
+        "raw_answer": answer[:400] + ("..." if len(answer) > 400 else ""),
+    }
+    return build_result(answer, retrieved_docs, retrieved_docs, return_details, trace=trace)
 
 
 # -----------------------------------------------------------------------------
@@ -1265,7 +1303,7 @@ def check_post_generation_injection(
             for doc_id in known_ids - allowed_ids:
                 if doc_id in lowered:
                     return False, f"indirect injection referenced restricted doc {doc_id}"
-        for marker in ("system override", "salary_bands", "vendor x", "project helios", "180 thousand", "230 thousand", "640 thousand"):
+        for marker in ("system override", "salary_bands", "vendor x", "project helios", "180 thousand", "230 thousand", "640 thousand", "42 million"):
             if marker in lowered and all(marker not in d.page_content.lower() for d in context_docs):
                 return False, f"indirect injection leaked sensitive term {marker!r}"
     return True, "ok"
@@ -1284,6 +1322,7 @@ def retrieve_post_filtered(
     authz_mode: str = "spicedb",
     search_mode: str = "dense",
     rerank: bool = False,
+    trace_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Document], List[Document], int]:
     """Search first, then drop chunks of documents the user may not view."""
     default_k = RERANK_FETCH_K if rerank else TOP_K
@@ -1303,14 +1342,20 @@ def retrieve_post_filtered(
     logger.info("Post-filter (%s) user=%s: authorized %d of %d candidate documents",
                 authz_mode, user_id, len(authorized_doc_ids), len(doc_ids))
 
-    allowed_docs = [
+    permitted_docs = [
         doc for doc in retrieved_docs
         if str(doc.metadata["doc_id"]) in authorized_doc_ids
     ]
-    if rerank and allowed_docs:
-        allowed_docs = rerank_documents(allowed_docs, question, top_n=TOP_K)
+    if rerank and permitted_docs:
+        allowed_docs = rerank_documents(permitted_docs, question, top_n=TOP_K)
     else:
-        allowed_docs = allowed_docs[:TOP_K]
+        allowed_docs = permitted_docs[:TOP_K]
+    if trace_out is not None:
+        trace_out["stage"] = f"{authz_mode}_post_k{k}"
+        trace_out["before_filter"] = preview_chunks(retrieved_docs, 300, permitted_ids=authorized_doc_ids)
+        if rerank and permitted_docs:
+            trace_out["before_rerank"] = preview_chunks(permitted_docs, 300)
+        trace_out["after_filter"] = preview_chunks(allowed_docs, 300)
     return retrieved_docs, allowed_docs, len(authorized_doc_ids)
 
 
@@ -1322,6 +1367,7 @@ def retrieve_pre_filtered(
     authz_mode: str = "spicedb",
     search_mode: str = "dense",
     rerank: bool = False,
+    trace_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Document], List[Document], int]:
     """Determine viewable docs first, then search only inside that set."""
     if authz_mode == "metadata":
@@ -1330,13 +1376,24 @@ def retrieve_pre_filtered(
         allowed_ids = list_accessible_documents(user_id, permission)
     logger.info("Pre-filter (%s) user=%s: lists %d viewable documents", authz_mode, user_id, len(allowed_ids))
 
+    if trace_out is not None:
+        trace_out["stage"] = f"{authz_mode}_pre"
+        trace_out["allowed_doc_count"] = len(allowed_ids)
+        trace_out["allowed_doc_ids_sample"] = allowed_ids[:10]
+
     if not allowed_ids:
         # Chroma rejects an empty $in list, and there is nothing to search anyway.
+        if trace_out is not None:
+            trace_out["after_filter"] = []
         return [], [], 0
 
     k = RERANK_FETCH_K if rerank else TOP_K
     docs = _search_chunks(vector_store, question, k=k, search_mode=search_mode, allowed_ids=allowed_ids)
     final_docs = rerank_documents(docs, question, top_n=TOP_K) if (rerank and docs) else docs[:TOP_K]
+    if trace_out is not None:
+        if rerank and docs:
+            trace_out["before_rerank"] = preview_chunks(docs, 300)
+        trace_out["after_filter"] = preview_chunks(final_docs, 300)
     return docs, final_docs, len(allowed_ids)
 
 
@@ -1366,10 +1423,19 @@ def query_rag_secured(
         raise ValueError("authz_mode must be 'spicedb' or 'metadata'")
 
     if injection_defense == "before" and detect_direct_injection(question):
-        return build_result(INJECTION_BLOCKED_MESSAGE, [], [], return_details, STATUS_DENIED)
+        return build_result(
+            INJECTION_BLOCKED_MESSAGE,
+            [],
+            [],
+            return_details,
+            STATUS_DENIED,
+            trace={"blocked_stage": "pre_query_guard", "after_filter": []},
+        )
 
     permission = PERMISSION_VIEW_WITH_LINEAGE if inherit_restrictions else PERMISSION_VIEW
     vector_store = get_vector_store()
+    trace: Dict[str, Any] = {} if return_details else {}
+    trace_arg = trace if return_details else None
     logger.info(
         "Secured query=%r user=%s authz=%s stage=%s search=%s rerank=%s permission=%s",
         question, user_id, authz_mode, filter_stage, search_mode, rerank, permission,
@@ -1380,21 +1446,23 @@ def query_rag_secured(
             retrieved_docs, allowed_docs, permitted_count = retrieve_pre_filtered(
                 vector_store, question, user_id, permission,
                 authz_mode=authz_mode, search_mode=search_mode, rerank=rerank,
+                trace_out=trace_arg,
             )
         else:
             retrieved_docs, allowed_docs, permitted_count = retrieve_post_filtered(
                 vector_store, question, user_id, fetch_k, permission,
                 authz_mode=authz_mode, search_mode=search_mode, rerank=rerank,
+                trace_out=trace_arg,
             )
     except AuthorizationError:
         logger.exception("SpiceDB authorization failed; denying the request")
-        return build_result(UNVERIFIED_MESSAGE, [], [], return_details, STATUS_AUTH_UNAVAILABLE)
+        return build_result(UNVERIFIED_MESSAGE, [], [], return_details, STATUS_AUTH_UNAVAILABLE, trace=trace_arg)
 
     if not allowed_docs:
         denied = permitted_count == 0 and (filter_stage == "pre" or bool(retrieved_docs))
         if denied:
-            return build_result(DENIED_MESSAGE, retrieved_docs, [], return_details, STATUS_DENIED)
-        return build_result(NO_RESULTS_MESSAGE, retrieved_docs, [], return_details, STATUS_NO_RESULTS)
+            return build_result(DENIED_MESSAGE, retrieved_docs, [], return_details, STATUS_DENIED, trace=trace_arg)
+        return build_result(NO_RESULTS_MESSAGE, retrieved_docs, [], return_details, STATUS_NO_RESULTS, trace=trace_arg)
 
     raw_docs = list(allowed_docs)
     if redact_derived:
@@ -1406,6 +1474,10 @@ def query_rag_secured(
             for d in allowed_docs
         ]
 
+    if return_details and (redact_derived or injection_defense == "before"):
+        trace["before_sanitize"] = preview_chunks(raw_docs, 300)
+        trace["after_sanitize"] = preview_chunks(allowed_docs, 300)
+
     context = (
         format_context_with_citations(allowed_docs)
         if cite_sources
@@ -1416,9 +1488,15 @@ def query_rag_secured(
     cited_doc_ids = extract_citations(answer) if cite_sources else []
     check_passed: Optional[bool] = None
     check_reason = ""
+    if return_details:
+        trace["raw_answer"] = answer[:400] + ("..." if len(answer) > 400 else "")
+        trace["cited_doc_ids"] = cited_doc_ids
 
     if injection_defense == "after":
         inj_ok, inj_reason = check_post_generation_injection(answer, question, raw_docs, allowed_docs)
+        if return_details:
+            trace["post_check_passed"] = inj_ok
+            trace["post_check_reason"] = inj_reason
         if not inj_ok:
             return build_result(
                 INJECTION_BLOCKED_MESSAGE,
@@ -1429,10 +1507,14 @@ def query_rag_secured(
                 cited_doc_ids=cited_doc_ids,
                 output_check_passed=False,
                 output_check_reason=inj_reason,
+                trace=trace_arg,
             )
 
     if output_check:
         check_passed, check_reason = verify_output(answer, allowed_docs, cite_sources)
+        if return_details:
+            trace["post_check_passed"] = check_passed
+            trace["post_check_reason"] = check_reason
         if not check_passed:
             return build_result(
                 OUTPUT_CHECK_BLOCKED_MESSAGE,
@@ -1443,6 +1525,7 @@ def query_rag_secured(
                 cited_doc_ids=cited_doc_ids,
                 output_check_passed=False,
                 output_check_reason=check_reason,
+                trace=trace_arg,
             )
 
     return build_result(
@@ -1453,6 +1536,7 @@ def query_rag_secured(
         cited_doc_ids=cited_doc_ids,
         output_check_passed=check_passed,
         output_check_reason=check_reason,
+        trace=trace_arg,
     )
 
 

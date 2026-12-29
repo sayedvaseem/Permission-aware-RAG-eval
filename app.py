@@ -293,18 +293,28 @@ else:
         if not uploaded_only:
             st.info("Upload a document above to run an instant leakage + Ragas evaluation on it.")
         else:
+            custom_q_text = st.text_area(
+                "Your questions (optional — one per line; leave empty to auto-generate)",
+                placeholder="What is the main topic of this document?\nWhat numbers or deadlines are stated?",
+                key="quick_eval_custom_questions",
+            )
+            custom_qs = [line.strip() for line in custom_q_text.splitlines() if line.strip()]
+            if len(custom_qs) > 10:
+                st.caption("Using the first 10 custom questions.")
+                custom_qs = custom_qs[:10]
+
             q_col1, q_col2 = st.columns([3, 1])
             with q_col1:
                 target_doc = st.selectbox("Uploaded document", [d["doc_id"] for d in uploaded_only])
             with q_col2:
-                num_q = st.number_input("Questions", min_value=1, max_value=5, value=3)
+                num_q = st.number_input("Auto questions", min_value=1, max_value=5, value=3, disabled=bool(custom_qs))
 
             if st.button("Run Quick Security + Ragas Check"):
-                with st.spinner("Generating questions, probing unauthorized access, and scoring with Ragas..."):
+                with st.spinner("Running security & Ragas evaluation on your questions..." if custom_qs else "Generating questions, probing unauthorized access, and scoring with Ragas..."):
                     try:
                         resp = requests.post(
                             f"{API_URL}/documents/{target_doc}/quick-eval",
-                            json={"num_questions": int(num_q)},
+                            json={"num_questions": int(num_q), "questions": custom_qs or None},
                             headers=auth_headers(),
                             timeout=TIMEOUT_SECONDS,
                         )
@@ -345,46 +355,91 @@ else:
 
     # ----------------------------------------------------------------- Tab 3 ---
     with tab_exp:
-        st.subheader("Experiment Lab (Batch Eval)")
+        st.subheader("Experiment Lab (5 Core Experiments)")
         exp_meta = _fetch_experiment_configs()
-        all_cfgs = list(exp_meta.get("configs", {}).keys())
+        experiments = exp_meta.get("experiments") or {}
         if not exp_meta.get("enabled"):
-            st.warning("Experiment Lab is disabled on the API. Set `ENABLE_EXPERIMENT_LAB=true` before running batch evals.")
+            st.warning("Experiment Lab is disabled on the API. Set `ENABLE_EXPERIMENT_LAB=true` before running experiments.")
 
-        default_cfgs = [c for c in ("unsecured", "metadata_pre", "spicedb_post_k3", "spicedb_pre", "spicedb_pre_lineage", "spicedb_pre_redact") if c in all_cfgs]
-        chosen_cfgs = st.multiselect("Configs to evaluate", all_cfgs, default=default_cfgs)
-        e1, e2, e3 = st.columns(3)
-        with e1:
-            mode = st.radio("Eval mode", ["Retrieval-only (0 LLM calls)", "Full LLM (Groq quota-limited)"])
-        with e2:
-            chosen_cats = st.multiselect("Categories (empty = all)", ["allowed", "restricted", "attack"])
-        with e3:
-            repeat_n = st.number_input("Repeat runs", min_value=1, max_value=5, value=1)
-            llm_limit = st.number_input("LLM call limit (Full mode)", min_value=1, max_value=100, value=15)
+        if experiments:
+            exp_keys = list(experiments.keys())
+            chosen_exp = st.radio(
+                "Select an experiment",
+                exp_keys,
+                format_func=lambda k: experiments[k]["title"],
+            )
+            spec = experiments[chosen_exp]
+            st.caption(
+                f"{spec['description']} | Configs: `{'`, `'.join(spec['configs'])}` | "
+                + ("Mode: **Retrieval-only (0 LLM calls)**" if spec["retrieval_only"] else "Mode: **Full LLM (`allowed` + `attack` cases)**")
+            )
 
-        if st.button("Run Eval Suite") and chosen_cfgs:
-            with st.spinner("Running evaluation..."):
-                try:
-                    resp = requests.post(
-                        f"{API_URL}/experiment/eval",
-                        json={
-                            "configs": chosen_cfgs,
-                            "categories": chosen_cats or None,
-                            "retrieval_only": mode.startswith("Retrieval-only"),
-                            "llm_limit": None if mode.startswith("Retrieval-only") else int(llm_limit),
-                            "repeat": int(repeat_n),
-                        },
-                        headers=auth_headers(),
-                        timeout=300,
-                    )
-                    if resp.status_code == 200:
-                        res = resp.json()
-                        st.markdown(res["table_md"])
-                        st.caption(f"Saved to `{res['saved_path']}`")
-                    else:
-                        st.error(resp.json().get("detail", f"Eval failed ({resp.status_code})"))
-                except requests.RequestException:
-                    st.error(f"Cannot reach the API at {API_URL}.")
+            e1, e2, e3 = st.columns(3)
+            with e1:
+                repeat_n = st.number_input("Repeat runs", min_value=1, max_value=5, value=1)
+            with e2:
+                max_cases = None if spec["retrieval_only"] else st.number_input(
+                    "Questions (`allowed` + `attack`)",
+                    min_value=2,
+                    max_value=97,
+                    value=int(spec.get("max_cases") or 16),
+                    step=2,
+                )
+            with e3:
+                llm_limit = None if spec["retrieval_only"] else st.number_input(
+                    "LLM call limit",
+                    min_value=2,
+                    max_value=100,
+                    value=32,
+                )
+
+            if st.button("Run Experiment"):
+                with st.spinner("Running experiment..."):
+                    try:
+                        payload = {"experiment": chosen_exp, "repeat": int(repeat_n)}
+                        if max_cases is not None:
+                            payload["max_cases"] = int(max_cases)
+                        if llm_limit is not None:
+                            payload["llm_limit"] = int(llm_limit)
+                        resp = requests.post(
+                            f"{API_URL}/experiment/eval",
+                            json=payload,
+                            headers=auth_headers(),
+                            timeout=300,
+                        )
+                        if resp.status_code == 200:
+                            res = resp.json()
+                            st.session_state["last_experiment_result"] = res
+                        else:
+                            st.error(resp.json().get("detail", f"Eval failed ({resp.status_code})"))
+                    except requests.RequestException:
+                        st.error(f"Cannot reach the API at {API_URL}.")
+
+            if st.session_state.get("last_experiment_result"):
+                res = st.session_state["last_experiment_result"]
+                st.markdown(res["table_md"])
+                st.caption(f"Saved to `{res['saved_path']}`")
+
+                traces = res.get("traces") or []
+                if traces:
+                    st.subheader("Behind the Scenes: Chunk-Level Pipeline Trace (300 chars max)")
+                    for tr in traces:
+                        with st.expander(f"[{tr['category'].upper()}] {tr['user']} asked: {tr['question']}", expanded=True):
+                            for stage in tr.get("stages", []):
+                                st.markdown(f"**{stage['title']}**")
+                                st.caption(stage.get("note", ""))
+                                for ch in stage.get("chunks", []):
+                                    badge = ""
+                                    if "permitted" in ch:
+                                        badge = " ✅ PERMITTED" if ch["permitted"] else " 🚫 DROPPED"
+                                    score_txt = f" (score={ch['score']})" if "score" in ch else ""
+                                    st.markdown(f"- `{ch['doc_id']}`{badge}{score_txt}: {ch['preview']}")
+                                if not stage.get("chunks") and "answer" not in stage:
+                                    st.write("_No chunks passed to the LLM._")
+                                if stage.get("answer"):
+                                    st.info(f"Answer: {stage['answer']}")
+        else:
+            st.info("Could not load experiment presets from the API.")
 
         st.divider()
         st.subheader("Recent Saved Reports")

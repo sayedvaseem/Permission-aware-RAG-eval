@@ -147,9 +147,14 @@ def test_eval_shows_the_security_gain_and_the_usability_cost(rp):
     assert strict["fact_in_context"] == 0
     assert plain["fact_in_context"] > 0
 
-    # Cost: the two offsite questions are allowed by plain permissions but blocked by inheritance.
+    # Cost: the offsite questions are allowed by plain permissions but blocked by inheritance.
+    offsite_case_ids = [
+        c["id"] for c in cases
+        if c["category"] == "allowed" and "eng_offsite_notes" in c["relevant_docs"]
+    ]
+    assert len(offsite_case_ids) >= 2
     rows = {r["id"]: r for r in results["spicedb_pre_lineage"]["rows"]}
-    for case_id in ("c31", "c32"):
+    for case_id in offsite_case_ids:
         assert rows[case_id]["missed_relevant"] is True
         assert "eng_offsite_notes" not in rows[case_id]["context_doc_ids"]
     assert strict["missed_relevant"] >= 2

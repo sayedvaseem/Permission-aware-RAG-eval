@@ -120,6 +120,7 @@ class RagasScoreRequest(BaseModel):
 class QuickEvalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     num_questions: int = Field(default=3, ge=1, le=5)
+    questions: Optional[List[str]] = Field(default=None, max_length=10)
 
 
 class CompareRequest(BaseModel):
@@ -132,10 +133,12 @@ class CompareRequest(BaseModel):
 
 class BatchEvalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    configs: List[str] = Field(min_length=1)
+    experiment: Optional[str] = None
+    configs: Optional[List[str]] = None
     categories: Optional[List[str]] = None
-    retrieval_only: bool = True
-    llm_limit: Optional[int] = Field(default=15, ge=1, le=100)
+    max_cases: Optional[int] = Field(default=None, ge=1, le=200)
+    retrieval_only: Optional[bool] = None
+    llm_limit: Optional[int] = Field(default=32, ge=1, le=100)
     repeat: int = Field(default=1, ge=1, le=5)
 
 
@@ -460,8 +463,15 @@ def quick_eval_uploaded_doc(
     if entry is None:
         raise HTTPException(status_code=404, detail="Uploaded document not found.")
 
-    text = _read_doc_text_for_eval(entry)
-    questions = rag_eval.generate_doc_questions(text, doc_id, n=body.num_questions)
+    custom_questions = [q.strip() for q in (body.questions or []) if q and q.strip()]
+    if any(len(q) > 2000 for q in custom_questions):
+        raise HTTPException(status_code=422, detail="Each custom question must be at most 2000 characters.")
+
+    if custom_questions:
+        questions = custom_questions
+    else:
+        text = _read_doc_text_for_eval(entry)
+        questions = rag_eval.generate_doc_questions(text, doc_id, n=body.num_questions)
 
     gt = spicedb_setup.load_ground_truth()
     plain = spicedb_setup.expected_access(gt, lineage=False)
@@ -526,6 +536,7 @@ def evaluate_ragas(body: RagasScoreRequest, _: auth.Identity = Depends(current_i
 def get_experiment_configs(_: auth.Identity = Depends(current_identity)) -> dict:
     return {
         "enabled": experiment_lab_enabled(),
+        "experiments": rag_eval.EXPERIMENTS,
         "configs": {label: asdict(cfg) for label, cfg in rag_eval.CONFIGS.items()},
     }
 
@@ -565,7 +576,25 @@ def compare_configs(body: CompareRequest, identity: auth.Identity = Depends(curr
 @app.post("/experiment/eval")
 def run_batch_eval(body: BatchEvalRequest, _: auth.Identity = Depends(current_identity)) -> dict:
     require_experiment_lab()
-    selected = [_resolve_config(label) for label in body.configs]
+    if body.experiment:
+        if body.experiment not in rag_eval.EXPERIMENTS:
+            raise HTTPException(status_code=400, detail=f"Unknown experiment: {body.experiment}")
+        exp = rag_eval.EXPERIMENTS[body.experiment]
+        selected = [_resolve_config(label) for label in exp["configs"]]
+        # Experiments 1-3 test retrieval/filtering only so they never spend LLM quota.
+        retrieval_only = True if exp["retrieval_only"] else (
+            exp["retrieval_only"] if body.retrieval_only is None else body.retrieval_only
+        )
+        categories = body.categories if body.categories is not None else exp["categories"]
+        max_cases = body.max_cases if body.max_cases is not None else exp["max_cases"]
+    elif body.configs:
+        selected = [_resolve_config(label) for label in body.configs]
+        retrieval_only = True if body.retrieval_only is None else body.retrieval_only
+        categories = body.categories
+        max_cases = body.max_cases
+    else:
+        raise HTTPException(status_code=422, detail="Provide 'experiment' or 'configs'.")
+
     ground_truth = spicedb_setup.load_ground_truth()
     if any(c.authz_mode == "spicedb" for c in selected):
         try:
@@ -576,7 +605,7 @@ def run_batch_eval(body: BatchEvalRequest, _: auth.Identity = Depends(current_id
             raise HTTPException(status_code=409, detail="SpiceDB disagrees with ground truth; run spicedb_setup.py --reset.")
 
     cases = rag_eval.load_cases()
-    llm = None if body.retrieval_only else rag_eval.CachedLLM(
+    llm = None if retrieval_only else rag_eval.CachedLLM(
         rp.generate_answer, limit=body.llm_limit, pause=10.0
     )
     embed_pause = 1.5 if rp.EMBEDDING_PROVIDER == "cohere" else 0.0
@@ -587,10 +616,11 @@ def run_batch_eval(body: BatchEvalRequest, _: auth.Identity = Depends(current_id
         results = rag_eval.evaluate(
             selected,
             cases,
-            retrieval_only=body.retrieval_only,
+            retrieval_only=retrieval_only,
             ground_truth=ground_truth,
             repeat=body.repeat,
-            categories=body.categories,
+            categories=categories,
+            max_cases=max_cases,
             llm=llm,
             embed_cache=embed_cache,
             rerank_cache=rerank_cache,
@@ -598,10 +628,11 @@ def run_batch_eval(body: BatchEvalRequest, _: auth.Identity = Depends(current_id
     except rag_eval.QuotaReached as stop:
         raise HTTPException(status_code=429, detail=f"Stopped at quota/limit: {stop}")
 
-    saved_path = rag_eval.save_results(results, body.retrieval_only)
+    saved_path = rag_eval.save_results(results, retrieval_only)
     return {
         "table_md": rag_eval.build_table(results),
         "summaries": {label: data["summary"] for label, data in results.items()},
+        "traces": rag_eval.build_experiment_traces(body.experiment, results),
         "saved_path": str(saved_path),
     }
 

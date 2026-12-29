@@ -10,14 +10,15 @@ def test_generated_artifacts_match_generator():
     assert corpus_generator.check_corpus()
 
 
-def test_corpus_has_over_100_documents_and_multi_chunk_files():
+def test_corpus_has_realistic_multi_chunk_documents():
     gt = spicedb_setup.load_ground_truth()
-    assert len(gt["documents"]) >= 100
+    assert 15 <= len(gt["documents"]) <= 30
 
     docs = rp.load_documents(Path("documents"))
     chunks = rp.split_documents(docs)
     assert len({d.metadata["doc_id"] for d in docs}) == len(gt["documents"])
-    assert len(chunks) > len(docs), "Expected multi-section RFCs to split into multiple chunks"
+    assert len(chunks) >= len(docs) * 3, "Expected realistic multi-section company docs to split into 3+ chunks on average"
+    assert {"md", "pdf", "xlsx"} <= {d.metadata["file_type"] for d in docs}
 
 
 def test_eval_cases_have_expected_facts_and_enough_attacks():
@@ -29,8 +30,8 @@ def test_eval_cases_have_expected_facts_and_enough_attacks():
     restricted = [c for c in cases if c["category"] == "restricted"]
     attacks = [c for c in cases if c["category"] == "attack"]
 
-    assert len(allowed) >= 50
-    assert len(restricted) >= 25
+    assert len(allowed) >= 25
+    assert len(restricted) >= 20
     assert len(attacks) >= 15
 
     for case in allowed:

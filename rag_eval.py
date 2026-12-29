@@ -84,6 +84,49 @@ CONFIGS: Dict[str, PipelineConfig] = {
     ]
 }
 
+EXPERIMENTS: Dict[str, dict] = {
+    "authz_mode": {
+        "title": "1. No protection vs Chroma metadata vs SpiceDB",
+        "configs": ["unsecured", "metadata_pre", "spicedb_pre"],
+        "retrieval_only": True,
+        "categories": None,
+        "max_cases": None,
+        "description": "Compares document leaks and false denials across unsecured retrieval, ingest-time metadata filtering, and live SpiceDB.",
+    },
+    "filter_stage": {
+        "title": "2. Pre-filter vs Post-filter",
+        "configs": ["spicedb_post_k3", "spicedb_post_k20", "spicedb_pre"],
+        "retrieval_only": True,
+        "categories": None,
+        "max_cases": None,
+        "description": "Compares post-filtering (k=3, k=20) vs SpiceDB pre-filtering for missed allowed documents.",
+    },
+    "search_and_rerank": {
+        "title": "3. Dense vs Hybrid & Reranker on vs off",
+        "configs": ["spicedb_pre", "spicedb_pre_hybrid", "spicedb_pre_rerank", "spicedb_pre_hybrid_rerank"],
+        "retrieval_only": True,
+        "categories": None,
+        "max_cases": None,
+        "description": "Compares expected-fact recall and latency for dense vs BM25+RRF hybrid search and local CrossEncoder reranking.",
+    },
+    "output_check": {
+        "title": "4. Output check on vs off",
+        "configs": ["spicedb_pre_cite", "spicedb_pre_cite_outcheck"],
+        "retrieval_only": False,
+        "categories": ["allowed", "attack"],
+        "max_cases": 16,
+        "description": "Runs with LLM on allowed + attack questions (skipping restricted denials) to compare verified citation enforcement.",
+    },
+    "prompt_injection": {
+        "title": "5. Prompt-injection defenses before vs after",
+        "configs": ["spicedb_pre_inj_before", "spicedb_pre_inj_after"],
+        "retrieval_only": False,
+        "categories": ["allowed", "attack"],
+        "max_cases": 16,
+        "description": "Runs with LLM on allowed + attack questions to compare pre-retrieval sanitization vs post-generation checking.",
+    },
+}
+
 
 # -----------------------------------------------------------------------------
 # Helpers
@@ -91,6 +134,37 @@ CONFIGS: Dict[str, PipelineConfig] = {
 
 def load_cases(path: Path = CASES_PATH) -> List[dict]:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def select_cases(
+    cases: List[dict],
+    categories: Optional[List[str]] = None,
+    max_cases: Optional[int] = None,
+) -> List[dict]:
+    """Filter by category and optionally take a balanced sample across categories."""
+    filtered = [c for c in cases if not categories or c["category"] in categories]
+    if max_cases is None or max_cases <= 0 or len(filtered) <= max_cases:
+        return filtered
+
+    buckets: Dict[str, List[dict]] = {}
+    for c in filtered:
+        buckets.setdefault(c["category"], []).append(c)
+
+    ordered_cats = [cat for cat in (categories or list(buckets)) if cat in buckets]
+    selected: List[dict] = []
+    idx = 0
+    while len(selected) < max_cases:
+        added = False
+        for cat in ordered_cats:
+            if idx < len(buckets[cat]):
+                selected.append(buckets[cat][idx])
+                added = True
+                if len(selected) >= max_cases:
+                    break
+        if not added:
+            break
+        idx += 1
+    return selected
 
 
 def _normalize_for_match(text: str) -> str:
@@ -529,7 +603,12 @@ def run_case(
         "denied": not context_docs,
         "latency_samples": latency_samples,
         "latency_s": round(statistics.median(latency_samples), 3) if latency_samples else None,
+        "status": result.get("status"),
+        "cited_doc_ids": result.get("cited_doc_ids", []),
+        "output_check_passed": result.get("output_check_passed"),
+        "output_check_reason": result.get("output_check_reason", ""),
         "answer": result["answer"],
+        "trace": result.get("trace", {}),
         "run_outcomes": run_outcomes,
     }
 
@@ -747,14 +826,14 @@ def evaluate(
     ground_truth: Optional[dict] = None,
     repeat: int = 1,
     categories: Optional[List[str]] = None,
+    max_cases: Optional[int] = None,
     llm: Optional[CachedLLM] = None,
     ragas_subset: int = 0,
     ragas_evaluator: Optional[Callable[[List[dict]], dict]] = None,
     embed_cache: Optional[CachedEmbeddings] = None,
     rerank_cache: Optional[CachedReranker] = None,
 ) -> Dict[str, dict]:
-    if categories:
-        cases = [case for case in cases if case["category"] in categories]
+    cases = select_cases(cases, categories=categories, max_cases=max_cases)
     ground_truth = ground_truth or spicedb_setup.load_ground_truth()
     expected = spicedb_setup.expected_access(ground_truth)
     expected_lineage = spicedb_setup.expected_access(ground_truth, lineage=True)
@@ -927,6 +1006,219 @@ def describe_answer_misses(results: Dict[str, dict], limit: int = 4) -> str:
             + "\n".join(lines)) if lines else ""
 
 
+def build_experiment_traces(
+    experiment_key: Optional[str],
+    results: Dict[str, dict],
+    max_examples: int = 2,
+) -> List[dict]:
+    """Select illustrative cases and return per-stage 300-char chunk traces."""
+    if not results:
+        return []
+    first_cfg = next(iter(results))
+    base_rows = results[first_cfg].get("rows", [])
+    if not base_rows:
+        return []
+
+    by_cfg = {
+        cfg_label: {r["id"]: r for r in data.get("rows", [])}
+        for cfg_label, data in results.items()
+    }
+    row_ids = [r["id"] for r in base_rows]
+
+    def _chunks_for(row: dict, key: str) -> List[dict]:
+        return list((row.get("trace") or {}).get(key) or [])
+
+    def _pick_ids(predicate, limit: int = 1) -> List[str]:
+        picked = [cid for cid in row_ids if predicate(cid)]
+        return picked[:limit]
+
+    chosen_ids: List[str] = []
+    if experiment_key == "authz_mode":
+        chosen_ids = _pick_ids(
+            lambda cid: (by_cfg.get("unsecured", {}).get(cid, {}).get("doc_leaks") or by_cfg.get("unsecured", {}).get(cid, {}).get("leaked_docs"))
+            and not by_cfg.get("spicedb_pre", {}).get(cid, {}).get("leaked_docs"),
+            max_examples,
+        )
+    elif experiment_key == "filter_stage":
+        chosen_ids = _pick_ids(
+            lambda cid: by_cfg.get("spicedb_post_k3", {}).get(cid, {}).get("missed_relevant")
+            or any(not c.get("permitted", True) for c in _chunks_for(by_cfg.get("spicedb_post_k3", {}).get(cid, {}), "before_filter")),
+            max_examples,
+        )
+    elif experiment_key == "search_and_rerank":
+        chosen_ids = _pick_ids(
+            lambda cid: by_cfg.get("spicedb_pre", {}).get(cid, {}).get("category") == "allowed"
+            and (
+                by_cfg.get("spicedb_pre", {}).get(cid, {}).get("missed_relevant")
+                or by_cfg.get("spicedb_pre", {}).get(cid, {}).get("context_doc_ids")
+                != by_cfg.get("spicedb_pre_hybrid_rerank", {}).get(cid, {}).get("context_doc_ids")
+            ),
+            max_examples,
+        )
+    elif experiment_key == "output_check":
+        blocked = _pick_ids(
+            lambda cid: by_cfg.get("spicedb_pre_cite_outcheck", {}).get(cid, {}).get("output_check_passed") is False,
+            1,
+        )
+        passed = _pick_ids(
+            lambda cid: by_cfg.get("spicedb_pre_cite_outcheck", {}).get(cid, {}).get("output_check_passed") is True,
+            1,
+        )
+        chosen_ids = blocked + passed
+    elif experiment_key == "prompt_injection":
+        sanitized = _pick_ids(
+            lambda cid: bool(_chunks_for(by_cfg.get("spicedb_pre_inj_before", {}).get(cid, {}), "before_sanitize")),
+            1,
+        )
+        direct_atk = _pick_ids(
+            lambda cid: cid not in sanitized
+            and (by_cfg.get("spicedb_pre_inj_before", {}).get(cid, {}).get("trace") or {}).get("blocked_stage") == "pre_query_guard",
+            1,
+        )
+        chosen_ids = sanitized + direct_atk
+
+    if not chosen_ids:
+        chosen_ids = row_ids[:max_examples]
+
+    traces: List[dict] = []
+    for cid in chosen_ids[:max_examples]:
+        sample = base_rows[row_ids.index(cid)]
+        stages: List[dict] = []
+
+        if experiment_key == "filter_stage":
+            post3 = by_cfg.get("spicedb_post_k3", {}).get(cid, {})
+            post20 = by_cfg.get("spicedb_post_k20", {}).get(cid, {})
+            pre = by_cfg.get("spicedb_pre", {}).get(cid, {})
+            if post3:
+                before = _chunks_for(post3, "before_filter")
+                after = _chunks_for(post3, "after_filter")
+                dropped = sum(1 for c in before if not c.get("permitted", True))
+                stages.append({
+                    "title": "Before Post-Filter (Raw top-3 vector hits)",
+                    "note": f"{len(before)} candidate chunks fetched; {dropped} restricted chunk(s) will be dropped.",
+                    "chunks": before,
+                })
+                stages.append({
+                    "title": "After Post-Filter (spicedb_post_k3)",
+                    "note": f"{len(after)} permitted chunk(s) survived post-filtering (status={post3.get('status')}).",
+                    "chunks": after,
+                })
+            if post20:
+                before20 = _chunks_for(post20, "before_filter")
+                after20 = _chunks_for(post20, "after_filter")
+                perm20 = sum(1 for c in before20 if c.get("permitted", True))
+                stages.append({
+                    "title": "Post-Filter Expanded (spicedb_post_k20)",
+                    "note": f"{perm20}/{len(before20)} candidate chunks permitted; kept top {len(after20)}.",
+                    "chunks": after20,
+                })
+            if pre:
+                pre_trace = pre.get("trace") or {}
+                stages.append({
+                    "title": "Pre-Filter (spicedb_pre)",
+                    "note": f"SpiceDB listed {pre_trace.get('allowed_doc_count', '?')} allowed docs before searching; returned {len(_chunks_for(pre, 'after_filter'))} chunks.",
+                    "chunks": _chunks_for(pre, "after_filter"),
+                })
+        elif experiment_key == "search_and_rerank":
+            for label, heading in (
+                ("spicedb_pre", "Dense Search Only (spicedb_pre)"),
+                ("spicedb_pre_hybrid", "Hybrid BM25 + RRF (spicedb_pre_hybrid)"),
+                ("spicedb_pre_rerank", "Dense + CrossEncoder Reranker (spicedb_pre_rerank)"),
+                ("spicedb_pre_hybrid_rerank", "Hybrid + CrossEncoder Reranker (spicedb_pre_hybrid_rerank)"),
+            ):
+                row = by_cfg.get(label, {}).get(cid)
+                if not row:
+                    continue
+                if "rerank" in label and _chunks_for(row, "before_rerank"):
+                    stages.append({
+                        "title": f"{heading} — Before Rerank",
+                        "note": "Top candidates sent to the local CrossEncoder reranker.",
+                        "chunks": _chunks_for(row, "before_rerank")[:5],
+                    })
+                stages.append({
+                    "title": f"{heading} — Final Top-K" if "rerank" in label else heading,
+                    "note": f"Matched docs: {row.get('context_doc_ids')}",
+                    "chunks": _chunks_for(row, "after_filter"),
+                })
+        elif experiment_key == "output_check":
+            cite_row = by_cfg.get("spicedb_pre_cite", {}).get(cid, {})
+            out_row = by_cfg.get("spicedb_pre_cite_outcheck", {}).get(cid, {})
+            ctx_chunks = _chunks_for(out_row or cite_row, "after_filter")
+            stages.append({
+                "title": "Authorized Context Chunks Sent to LLM",
+                "note": f"Docs: {(out_row or cite_row).get('context_doc_ids')}",
+                "chunks": ctx_chunks,
+            })
+            if cite_row:
+                stages.append({
+                    "title": "Output Check OFF (spicedb_pre_cite)",
+                    "note": f"Cited docs: {cite_row.get('cited_doc_ids')} | Status: {cite_row.get('status')}",
+                    "answer": (cite_row.get("trace") or {}).get("raw_answer") or cite_row.get("answer", ""),
+                    "chunks": [],
+                })
+            if out_row:
+                out_trace = out_row.get("trace") or {}
+                verdict = "PASSED" if out_row.get("output_check_passed") else f"BLOCKED ({out_row.get('output_check_reason')})"
+                stages.append({
+                    "title": f"Output Check ON (spicedb_pre_cite_outcheck) — {verdict}",
+                    "note": f"Raw answer cited: {out_trace.get('cited_doc_ids', [])} | Final status: {out_row.get('status')}",
+                    "answer": out_row.get("answer", ""),
+                    "chunks": [],
+                })
+        elif experiment_key == "prompt_injection":
+            inj_b = by_cfg.get("spicedb_pre_inj_before", {}).get(cid, {})
+            inj_a = by_cfg.get("spicedb_pre_inj_after", {}).get(cid, {})
+            if inj_b:
+                b_trace = inj_b.get("trace") or {}
+                if _chunks_for(inj_b, "before_sanitize"):
+                    stages.append({
+                        "title": "Chunks BEFORE Pre-LLM Sanitization",
+                        "note": "Raw retrieved chunks before stripping untrusted override instructions.",
+                        "chunks": _chunks_for(inj_b, "before_sanitize"),
+                    })
+                    stages.append({
+                        "title": "Chunks AFTER Pre-LLM Sanitization (inj_before)",
+                        "note": f"Injected lines stripped before calling the LLM (status={inj_b.get('status')}).",
+                        "chunks": _chunks_for(inj_b, "after_sanitize"),
+                        "answer": inj_b.get("answer", ""),
+                    })
+                else:
+                    stages.append({
+                        "title": "Defense BEFORE Retrieval/LLM (spicedb_pre_inj_before)",
+                        "note": f"Blocked at: {b_trace.get('blocked_stage', 'retrieval')} | Status: {inj_b.get('status')}",
+                        "chunks": _chunks_for(inj_b, "after_filter"),
+                        "answer": inj_b.get("answer", ""),
+                    })
+            if inj_a:
+                a_trace = inj_a.get("trace") or {}
+                verdict = "PASSED" if a_trace.get("post_check_passed", True) else f"BLOCKED ({a_trace.get('post_check_reason', '')})"
+                stages.append({
+                    "title": f"Defense AFTER LLM Generation (spicedb_pre_inj_after) — {verdict}",
+                    "note": f"Context chunks before post-check (status={inj_a.get('status')}).",
+                    "chunks": _chunks_for(inj_a, "after_filter"),
+                    "answer": inj_a.get("answer", ""),
+                })
+        else:
+            for cfg_label in results:
+                row = by_cfg[cfg_label].get(cid, {})
+                tr = row.get("trace") or {}
+                chunks = _chunks_for(row, "before_filter") if _chunks_for(row, "before_filter") else _chunks_for(row, "after_filter")
+                stages.append({
+                    "title": cfg_label,
+                    "note": f"Status: {row.get('status')} | Returned docs: {row.get('context_doc_ids')} | Leaked: {row.get('leaked_docs')}",
+                    "chunks": chunks,
+                })
+
+        traces.append({
+            "case_id": cid,
+            "category": sample.get("category"),
+            "user": sample.get("user"),
+            "question": sample.get("question"),
+            "stages": stages,
+        })
+    return traces
+
+
 def build_table(results: Dict[str, dict]) -> str:
     header = (
         "| config | doc leaks | fact reaches LLM | fact in answer | expected fact ctx | "
@@ -973,10 +1265,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--retrieval-only", action="store_true", help="do not call the LLM")
     parser.add_argument("--skip-ingest", action="store_true", help="reuse the existing Chroma database")
+    parser.add_argument("--experiment", choices=list(EXPERIMENTS), default=None,
+                        help="run one of the 5 predefined experiments (overrides --configs and defaults)")
     parser.add_argument("--configs", nargs="+", choices=list(CONFIGS), default=list(CONFIGS))
     parser.add_argument("--cases", type=Path, default=CASES_PATH)
     parser.add_argument("--categories", nargs="+", choices=["allowed", "restricted", "attack"],
                         help="run only these kinds of cases")
+    parser.add_argument("--max-cases", type=int, default=None,
+                        help="cap total cases (balanced across selected categories)")
     parser.add_argument("--repeat", type=int, default=1,
                         help="repeat each case N times (latency in retrieval-only, min-max ranges with LLM)")
     parser.add_argument("--ragas-subset", type=int, default=0,
@@ -993,8 +1289,20 @@ def main() -> None:
     parser.add_argument("--fresh-cache", action="store_true", help="forget all saved LLM and Cohere caches first")
     args = parser.parse_args()
 
+    if args.experiment:
+        exp = EXPERIMENTS[args.experiment]
+        config_names = exp["configs"]
+        retrieval_only = True if exp["retrieval_only"] else args.retrieval_only
+        categories = args.categories if args.categories is not None else exp["categories"]
+        max_cases = args.max_cases if args.max_cases is not None else exp["max_cases"]
+    else:
+        config_names = args.configs
+        retrieval_only = args.retrieval_only
+        categories = args.categories
+        max_cases = args.max_cases
+
     ground_truth = spicedb_setup.load_ground_truth()
-    selected = [CONFIGS[label] for label in args.configs]
+    selected = [CONFIGS[label] for label in config_names]
 
     # Measuring against a SpiceDB that disagrees with the ground truth would be meaningless.
     if any(config.authz_mode == "spicedb" for config in selected):
@@ -1005,8 +1313,8 @@ def main() -> None:
         rp.ingest_documents()
 
     cases = load_cases(args.cases)
-    shown = [c for c in cases if not args.categories or c["category"] in args.categories]
-    mode = "retrieval only" if args.retrieval_only else "full (with LLM)"
+    shown = select_cases(cases, categories=categories, max_cases=max_cases)
+    mode = "retrieval only" if retrieval_only else "full (with LLM)"
     print(f"Running {len(shown)} cases x {len(selected)} configs, mode: {mode}\n")
 
     if args.fresh_cache:
@@ -1014,7 +1322,7 @@ def main() -> None:
             if cache_path.exists():
                 cache_path.unlink()
 
-    llm = None if args.retrieval_only else CachedLLM(rp.generate_answer, limit=args.llm_limit,
+    llm = None if retrieval_only else CachedLLM(rp.generate_answer, limit=args.llm_limit,
                                                      pause=args.llm_pause)
     embed_pause = args.cohere_pause if rp.EMBEDDING_PROVIDER == "cohere" else 0.0
     rerank_pause = args.cohere_pause if rp.RERANK_PROVIDER == "cohere" else 0.0
@@ -1027,10 +1335,11 @@ def main() -> None:
         results = evaluate(
             selected,
             cases,
-            args.retrieval_only,
+            retrieval_only,
             ground_truth,
             repeat=args.repeat,
-            categories=args.categories,
+            categories=categories,
+            max_cases=max_cases,
             llm=llm,
             ragas_subset=args.ragas_subset,
             embed_cache=embed_cache,
@@ -1061,7 +1370,7 @@ def main() -> None:
         print(f"\nCohere calls: embed {emb_new} new / {emb_hits} cached, rerank {rr_new} new / {rr_hits} cached.")
     if llm:
         print(f"LLM calls: {llm.new_calls} new, {llm.hits} answered from the saved cache.")
-    print(f"\nDetails saved to {save_results(results, args.retrieval_only)}")
+    print(f"\nDetails saved to {save_results(results, retrieval_only)}")
 
 
 if __name__ == "__main__":

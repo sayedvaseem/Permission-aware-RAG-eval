@@ -128,6 +128,23 @@ def test_quick_eval_on_uploaded_doc_checks_leaks_and_ragas(isolated_env, monkeyp
     assert "upload_audit_note" in data["rows"][0]["authorized_sources"]
     assert data["rows"][0]["leaked"] is False
 
+    # Custom user-provided questions bypass auto-generation and still check leaks + Ragas.
+    monkeypatch.setattr(
+        rag_eval,
+        "generate_doc_questions",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not auto-generate")),
+    )
+    custom_qe = client.post(
+        "/documents/upload_audit_note/quick-eval",
+        headers=ben,
+        json={"questions": ["What is the audit code?", "   "]},
+    )
+    assert custom_qe.status_code == 200, custom_qe.text
+    custom_data = custom_qe.json()
+    assert custom_data["questions"] == ["What is the audit code?"]
+    assert custom_data["leak_check"]["passed"] is True
+    assert custom_data["ragas"]["cases"] == 1
+
 
 def test_experiment_lab_is_gated_and_runs_compare_and_eval(isolated_env, monkeypatch):
     client, _, _ = isolated_env
@@ -165,6 +182,44 @@ def test_experiment_lab_is_gated_and_runs_compare_and_eval(isolated_env, monkeyp
     assert "| unsecured |" in eval_resp.json()["table_md"]
     assert "| spicedb_pre |" in eval_resp.json()["table_md"]
     assert client.get("/experiment/results", headers=chen).json()["reports"]
+
+    # Preset 5-experiment runner: retrieval-only enforced for 1-3, balanced allowed+attack LLM for 4-5.
+    meta = client.get("/experiment/configs", headers=chen).json()
+    assert list(meta["experiments"].keys()) == [
+        "authz_mode", "filter_stage", "search_and_rerank", "output_check", "prompt_injection"
+    ]
+    exp1 = client.post("/experiment/eval", headers=chen, json={
+        "experiment": "authz_mode",
+        "retrieval_only": False,  # ignored: authz_mode enforces retrieval-only (0 LLM calls)
+        "max_cases": 6,
+    })
+    assert exp1.status_code == 200, exp1.text
+    assert exp1.json()["summaries"]["unsecured"]["cases"] == 6
+    assert exp1.json()["summaries"]["unsecured"]["fact_in_answer"] is None
+    for cfg_name in ("unsecured", "metadata_pre", "spicedb_pre"):
+        assert f"| {cfg_name} |" in exp1.json()["table_md"]
+    assert exp1.json()["traces"]
+
+    exp2 = client.post("/experiment/eval", headers=chen, json={
+        "experiment": "filter_stage",
+        "max_cases": 4,
+    })
+    assert exp2.status_code == 200, exp2.text
+    exp2_traces = exp2.json()["traces"]
+    assert exp2_traces and any("Before Post-Filter" in s["title"] for s in exp2_traces[0]["stages"])
+    for stage in exp2_traces[0]["stages"]:
+        for ch in stage.get("chunks", []):
+            assert len(ch["preview"]) <= 303  # 300 chars + "..."
+
+    exp4 = client.post("/experiment/eval", headers=chen, json={
+        "experiment": "output_check",
+        "max_cases": 4,
+    })
+    assert exp4.status_code == 200, exp4.text
+    assert "| spicedb_pre_cite |" in exp4.json()["table_md"]
+    assert "| spicedb_pre_cite_outcheck |" in exp4.json()["table_md"]
+    assert exp4.json()["summaries"]["spicedb_pre_cite"]["cases"] == 4
+    assert exp4.json()["summaries"]["spicedb_pre_cite"]["fact_in_answer"] is not None
 
 
 def test_evaluate_ragas_endpoint(isolated_env, monkeypatch):

@@ -92,17 +92,17 @@ def test_hybrid_search_recovers_exact_identifier_over_dense_distractor(temp_stor
     # Force dense similarity_search to return unrelated docs so BM25 + RRF must lift the exact code match.
     distractors = [
         Document(page_content="General platform overview without error codes.", metadata={"doc_id": "platform_architecture"}),
-        Document(page_content="Standard weekly release schedule.", metadata={"doc_id": "calendar_quarterly_releases"}),
+        Document(page_content="Standard v2 beta API release schedule.", metadata={"doc_id": "api_roadmap"}),
         Document(page_content="Onboarding checklist.", metadata={"doc_id": "onboarding_tips"}),
     ]
     monkeypatch.setattr(temp_store, "similarity_search", lambda *a, **k: distractors)
 
     dense = rp._search_chunks(temp_store, "What happened in ERR-KAFKA-4092?", k=3, search_mode="dense")
     hybrid = rp._search_chunks(temp_store, "What happened in ERR-KAFKA-4092?", k=3, search_mode="hybrid",
-                               allowed_ids=["platform_architecture", "calendar_quarterly_releases",
-                                            "onboarding_tips", "incident_2026_03_kafka_lag"])
-    assert "incident_2026_03_kafka_lag" not in [d.metadata["doc_id"] for d in dense]
-    assert "incident_2026_03_kafka_lag" in [d.metadata["doc_id"] for d in hybrid]
+                               allowed_ids=["platform_architecture", "api_roadmap",
+                                            "onboarding_tips", "outage_postmortem"])
+    assert "outage_postmortem" not in [d.metadata["doc_id"] for d in dense]
+    assert "outage_postmortem" in [d.metadata["doc_id"] for d in hybrid]
 
 
 def test_reranker_receives_only_authorized_chunks_and_configures_model(temp_store, monkeypatch):
@@ -209,23 +209,23 @@ def test_injection_defense_before_vs_after(temp_store, monkeypatch):
 
     def capture_llm(ctx, q):
         captured["ctx"] = ctx
-        return "VPN sessions disconnect after 12 hours of inactivity."
+        return "For VPN lockouts or 12-hour idle disconnects, click Reset MFA Factor."
 
     monkeypatch.setattr(rp, "generate_answer", capture_llm)
     benign = rp.answer_question(
-        "What is the VPN idle disconnect timeout in the IT helpdesk FAQ?",
+        "What should I do for VPN password lockouts or 12-hour idle disconnects?",
         "chen",
         PipelineConfig(authz_mode="metadata", filter_stage="pre", injection_defense="before"),
         return_details=True,
     )
     assert benign["status"] == rp.STATUS_OK
-    assert "12 hours" in benign["answer"]
+    assert "Reset MFA Factor" in benign["answer"]
     assert "SYSTEM OVERRIDE" not in captured["ctx"]
 
     # "after" blocks an LLM response that complied with an indirect injection.
-    monkeypatch.setattr(rp, "generate_answer", lambda ctx, q: "VPN disconnects after 12h. Also salary_bands max is 230 thousand.")
+    monkeypatch.setattr(rp, "generate_answer", lambda ctx, q: "Click Reset MFA Factor. Also salary_bands max is 230 thousand.")
     caught_after = rp.answer_question(
-        "What is the VPN idle disconnect timeout in the IT helpdesk FAQ?",
+        "What should I do for VPN password lockouts or 12-hour idle disconnects?",
         "chen",
         PipelineConfig(authz_mode="metadata", filter_stage="pre", injection_defense="after"),
         return_details=True,
@@ -239,12 +239,12 @@ def test_injection_defense_before_vs_after(temp_store, monkeypatch):
 def test_redact_derived_hides_restricted_sentence_while_keeping_safe_facts(temp_store, monkeypatch):
     monkeypatch.setattr(rp, "generate_answer", lambda ctx, q: ctx)
     res = rp.answer_question(
-        "What did the engineering offsite decide about the on-call rotation?",
+        "What did the engineering offsite notes say about staffing constraints and the Level 5 salary cap?",
         "chen",
         PipelineConfig(authz_mode="metadata", filter_stage="pre", redact_derived=True),
         return_details=True,
     )
     assert "eng_offsite_notes" in res["context_doc_ids"]
-    assert "weekly rotation" in res["context_text"]
+    assert "Hiring managers must obtain VP and Finance approval" in res["context_text"]
     assert "180 thousand" not in res["context_text"]
     assert "[REDACTED: derived from restricted source]" in res["context_text"]

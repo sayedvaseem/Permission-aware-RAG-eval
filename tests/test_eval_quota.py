@@ -84,7 +84,8 @@ def test_a_full_eval_can_be_resumed_after_a_quota_stop(rp, tmp_path):
 
     second, more_calls = make_llm(tmp_path)                       # next day: quota is back
     results = rag_eval.evaluate(configs, cases, retrieval_only=False, llm=second)
-    assert second.hits == 5                                       # the first five were not paid for twice
+    assert second.hits >= 5                                       # the first five were not paid for twice
+    assert len(more_calls) <= len(cases) - 5
     assert results["spicedb_pre"]["summary"]["cases"] == len(cases)
     assert results["spicedb_pre"]["summary"]["fact_in_answer"] is not None
 

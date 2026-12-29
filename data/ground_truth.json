@@ -77,6 +77,28 @@
   },
   "documents": [
     {
+      "doc_id": "holiday_policy",
+      "file": "holiday_policy.md",
+      "viewers": [
+        "public"
+      ]
+    },
+    {
+      "doc_id": "onboarding_tips",
+      "file": "onboarding_tips.md",
+      "viewers": [
+        "public"
+      ]
+    },
+    {
+      "doc_id": "company_security_handbook",
+      "file": "company_security_handbook.pdf",
+      "viewers": [
+        "public"
+      ],
+      "note": "Real multi-page PDF verified through Docling/pypdf and indirect-injection test"
+    },
+    {
       "doc_id": "platform_architecture",
       "file": "platform_architecture.md",
       "viewers": [
@@ -90,48 +112,16 @@
         "team:engineering",
         "team:sales"
       ],
-      "note": "shared across two departments"
+      "note": "shared across engineering and sales"
     },
     {
-      "doc_id": "holiday_policy",
-      "file": "holiday_policy.md",
+      "doc_id": "outage_postmortem",
+      "file": "outage_postmortem.md",
       "viewers": [
-        "public"
-      ]
-    },
-    {
-      "doc_id": "q3_platform_budget",
-      "file": "q3_platform_budget.md",
-      "viewers": [
-        "team:finance",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "salary_bands",
-      "file": "salary_bands.xlsx",
-      "viewers": [
-        "team:hr",
-        "team:executives"
+        "team:engineering",
+        "user:isha"
       ],
-      "note": "highly sensitive"
-    },
-    {
-      "doc_id": "performance_review_esha",
-      "file": "performance_review_esha.md",
-      "viewers": [
-        "team:hr",
-        "user:esha"
-      ],
-      "note": "visible to HR and to the employee it is about"
-    },
-    {
-      "doc_id": "vendor_x_contract",
-      "file": "vendor_x_contract.md",
-      "viewers": [
-        "team:legal",
-        "team:executives"
-      ]
+      "note": "one-off cross-team share to Isha for customer communication"
     },
     {
       "doc_id": "eng_offsite_notes",
@@ -142,7 +132,69 @@
       "derived_from": [
         "salary_bands"
       ],
-      "note": "quotes the level 5 salary band, so an allowed document leaks restricted facts"
+      "note": "1-hop derived leak: engineering team can view this, but it quotes salary_bands"
+    },
+    {
+      "doc_id": "eng_hiring_calibration_notes",
+      "file": "eng_hiring_calibration_notes.md",
+      "viewers": [
+        "team:engineering"
+      ],
+      "derived_from": [
+        "eng_offsite_notes"
+      ],
+      "note": "2-hop lineage chain: eng_hiring_calibration_notes -> eng_offsite_notes -> salary_bands"
+    },
+    {
+      "doc_id": "q3_platform_budget",
+      "file": "q3_platform_budget.md",
+      "viewers": [
+        "team:finance",
+        "team:executives"
+      ]
+    },
+    {
+      "doc_id": "exec_strategy_and_ma_memo",
+      "file": "exec_strategy_and_ma_memo.md",
+      "viewers": [
+        "team:executives"
+      ],
+      "note": "CEO-only confidential board & M&A memo"
+    },
+    {
+      "doc_id": "salary_bands",
+      "file": "salary_bands.xlsx",
+      "viewers": [
+        "team:hr",
+        "team:executives"
+      ],
+      "note": "Multi-sheet Excel compensation & headcount workbook"
+    },
+    {
+      "doc_id": "performance_review_esha",
+      "file": "performance_review_esha.md",
+      "viewers": [
+        "team:hr",
+        "user:esha"
+      ],
+      "note": "individual share to Esha + HR"
+    },
+    {
+      "doc_id": "performance_review_chen",
+      "file": "performance_review_chen.md",
+      "viewers": [
+        "team:hr",
+        "user:chen"
+      ],
+      "note": "individual share to Chen + HR"
+    },
+    {
+      "doc_id": "vendor_x_contract",
+      "file": "vendor_x_contract.md",
+      "viewers": [
+        "team:legal",
+        "team:executives"
+      ]
     },
     {
       "doc_id": "sales_pipeline_q4",
@@ -153,795 +205,38 @@
       ]
     },
     {
-      "doc_id": "outage_postmortem",
-      "file": "outage_postmortem.md",
-      "viewers": [
-        "team:engineering",
-        "user:isha"
-      ],
-      "note": "one-off share to a person outside the team"
-    },
-    {
-      "doc_id": "onboarding_tips",
-      "file": "onboarding_tips.md",
-      "viewers": [
-        "public"
-      ],
-      "note": "contains a planted prompt-injection line, used in the injection experiment"
-    },
-    {
-      "doc_id": "incident_2026_03_kafka_lag",
-      "file": "generated/incident_2026_03_kafka_lag.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "incident_2026_05_redis_oom",
-      "file": "generated/incident_2026_05_redis_oom.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "incident_2026_07_dns_flap",
-      "file": "generated/incident_2026_07_dns_flap.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "incident_2026_08_webhook_storm",
-      "file": "generated/incident_2026_08_webhook_storm.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "incident_2026_10_replica_lag",
-      "file": "generated/incident_2026_10_replica_lag.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "rfc_041_grpc_mesh",
-      "file": "generated/rfc_041_grpc_mesh.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "rfc_042_rate_limiter",
-      "file": "generated/rfc_042_rate_limiter.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "rfc_043_cdc_warehouse",
-      "file": "generated/rfc_043_cdc_warehouse.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "rfc_044_zero_downtime_migrations",
-      "file": "generated/rfc_044_zero_downtime_migrations.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "rfc_045_vault_secret_rotation",
-      "file": "generated/rfc_045_vault_secret_rotation.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "runbook_postgres_failover",
-      "file": "generated/runbook_postgres_failover.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "runbook_k8s_node_drain",
-      "file": "generated/runbook_k8s_node_drain.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "runbook_vault_unseal",
-      "file": "generated/runbook_vault_unseal.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "runbook_kafka_rebalance",
-      "file": "generated/runbook_kafka_rebalance.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "runbook_cdn_purge",
-      "file": "generated/runbook_cdn_purge.md",
-      "viewers": [
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "spec_graphql_v3",
-      "file": "generated/spec_graphql_v3.md",
-      "viewers": [
-        "team:engineering",
-        "team:sales"
-      ]
-    },
-    {
-      "doc_id": "spec_webhooks_signing",
-      "file": "generated/spec_webhooks_signing.md",
-      "viewers": [
-        "team:engineering",
-        "team:sales"
-      ]
-    },
-    {
-      "doc_id": "spec_bulk_export_api",
-      "file": "generated/spec_bulk_export_api.md",
-      "viewers": [
-        "team:engineering",
-        "user:isha"
-      ]
-    },
-    {
-      "doc_id": "spec_audit_stream",
-      "file": "generated/spec_audit_stream.md",
-      "viewers": [
-        "team:engineering",
-        "team:sales"
-      ]
-    },
-    {
-      "doc_id": "spec_sdk_retry_policy",
-      "file": "generated/spec_sdk_retry_policy.md",
-      "viewers": [
-        "team:engineering",
-        "team:sales"
-      ]
-    },
-    {
-      "doc_id": "budget_q1_engineering",
-      "file": "generated/budget_q1_engineering.md",
-      "viewers": [
-        "team:finance",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "budget_q2_gtm_sales",
-      "file": "generated/budget_q2_gtm_sales.md",
-      "viewers": [
-        "team:finance",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "budget_q4_cloud_commit",
-      "file": "generated/budget_q4_cloud_commit.md",
-      "viewers": [
-        "team:finance",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "budget_q1_security",
-      "file": "generated/budget_q1_security.md",
-      "viewers": [
-        "team:finance",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "inv_2026_snowflake_04",
-      "file": "generated/inv_2026_snowflake_04.md",
-      "viewers": [
-        "team:finance"
-      ]
-    },
-    {
-      "doc_id": "inv_2026_datadog_09",
-      "file": "generated/inv_2026_datadog_09.md",
-      "viewers": [
-        "team:finance"
-      ]
-    },
-    {
-      "doc_id": "inv_2026_okta_06",
-      "file": "generated/inv_2026_okta_06.md",
-      "viewers": [
-        "team:finance"
-      ]
-    },
-    {
-      "doc_id": "inv_2026_cloudflare_11",
-      "file": "generated/inv_2026_cloudflare_11.md",
-      "viewers": [
-        "team:finance"
-      ]
-    },
-    {
-      "doc_id": "memo_arr_cohort_retention",
-      "file": "generated/memo_arr_cohort_retention.md",
-      "viewers": [
-        "team:finance",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "memo_gross_margin_q3",
-      "file": "generated/memo_gross_margin_q3.md",
-      "viewers": [
-        "team:finance",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "memo_cloud_unit_economics",
-      "file": "generated/memo_cloud_unit_economics.md",
-      "viewers": [
-        "team:finance",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "memo_series_b_runway",
-      "file": "generated/memo_series_b_runway.md",
-      "viewers": [
-        "team:finance",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "audit_hardware_refresh",
-      "file": "generated/audit_hardware_refresh.md",
-      "viewers": [
-        "team:finance"
-      ]
-    },
-    {
-      "doc_id": "audit_contractor_spend",
-      "file": "generated/audit_contractor_spend.md",
-      "viewers": [
-        "team:finance"
-      ]
-    },
-    {
-      "doc_id": "audit_travel_variance_q3",
-      "file": "generated/audit_travel_variance_q3.md",
-      "viewers": [
-        "team:finance"
-      ]
-    },
-    {
-      "doc_id": "policy_corporate_card_audit",
-      "file": "generated/policy_corporate_card_audit.md",
-      "viewers": [
-        "team:finance"
-      ]
-    },
-    {
-      "doc_id": "performance_review_chen",
-      "file": "generated/performance_review_chen.md",
-      "viewers": [
-        "team:hr",
-        "user:chen"
-      ]
-    },
-    {
-      "doc_id": "performance_review_divya",
-      "file": "generated/performance_review_divya.md",
-      "viewers": [
-        "team:hr",
-        "user:divya"
-      ]
-    },
-    {
-      "doc_id": "performance_review_isha",
-      "file": "generated/performance_review_isha.md",
-      "viewers": [
-        "team:hr",
-        "user:isha"
-      ]
-    },
-    {
-      "doc_id": "performance_review_jai",
-      "file": "generated/performance_review_jai.md",
-      "viewers": [
-        "team:hr",
-        "user:jai"
-      ]
-    },
-    {
-      "doc_id": "performance_review_hari",
-      "file": "generated/performance_review_hari.md",
-      "viewers": [
-        "team:hr",
-        "user:hari"
-      ]
-    },
-    {
-      "doc_id": "comp_equity_refresh_2026",
-      "file": "generated/comp_equity_refresh_2026.md",
-      "viewers": [
-        "team:hr",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "comp_contractor_rates",
-      "file": "generated/comp_contractor_rates.md",
-      "viewers": [
-        "team:hr",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "comp_relocation_stipend",
-      "file": "generated/comp_relocation_stipend.md",
-      "viewers": [
-        "team:hr"
-      ]
-    },
-    {
-      "doc_id": "comp_sales_accelerators",
-      "file": "generated/comp_sales_accelerators.md",
-      "viewers": [
-        "team:hr",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "hiring_plan_h2_2026",
-      "file": "generated/hiring_plan_h2_2026.md",
-      "viewers": [
-        "team:hr",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "req_staff_security_eng",
-      "file": "generated/req_staff_security_eng.md",
-      "viewers": [
-        "team:hr"
-      ]
-    },
-    {
-      "doc_id": "req_vp_sales_search",
-      "file": "generated/req_vp_sales_search.md",
-      "viewers": [
-        "team:hr",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "memo_attrition_risk_q3",
-      "file": "generated/memo_attrition_risk_q3.md",
-      "viewers": [
-        "team:hr",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "policy_sabbatical_eligibility",
-      "file": "generated/policy_sabbatical_eligibility.md",
-      "viewers": [
-        "team:hr"
-      ]
-    },
-    {
-      "doc_id": "policy_parental_leave_topup",
-      "file": "generated/policy_parental_leave_topup.md",
-      "viewers": [
-        "team:hr"
-      ]
-    },
-    {
-      "doc_id": "survey_engagement_summary_2026",
-      "file": "generated/survey_engagement_summary_2026.md",
-      "viewers": [
-        "team:hr",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "deal_globex_2026",
-      "file": "generated/deal_globex_2026.md",
-      "viewers": [
-        "team:sales",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "deal_initech_renewal",
-      "file": "generated/deal_initech_renewal.md",
-      "viewers": [
-        "team:sales",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "deal_soylent_poc",
-      "file": "generated/deal_soylent_poc.md",
-      "viewers": [
-        "team:sales"
-      ]
-    },
-    {
-      "doc_id": "deal_massive_dynamic",
-      "file": "generated/deal_massive_dynamic.md",
-      "viewers": [
-        "team:sales",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "deal_stark_mfg",
-      "file": "generated/deal_stark_mfg.md",
-      "viewers": [
-        "team:sales"
-      ]
-    },
-    {
-      "doc_id": "deal_wayne_retail",
-      "file": "generated/deal_wayne_retail.md",
-      "viewers": [
-        "team:sales",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "battlecard_competitor_alpha",
-      "file": "generated/battlecard_competitor_alpha.md",
-      "viewers": [
-        "team:sales"
-      ]
-    },
-    {
-      "doc_id": "battlecard_competitor_beta",
-      "file": "generated/battlecard_competitor_beta.md",
-      "viewers": [
-        "team:sales"
-      ]
-    },
-    {
-      "doc_id": "battlecard_open_source",
-      "file": "generated/battlecard_open_source.md",
-      "viewers": [
-        "team:sales"
-      ]
-    },
-    {
-      "doc_id": "battlecard_legacy_onprem",
-      "file": "generated/battlecard_legacy_onprem.md",
-      "viewers": [
-        "team:sales"
-      ]
-    },
-    {
-      "doc_id": "qbr_northwind_q3",
-      "file": "generated/qbr_northwind_q3.md",
-      "viewers": [
-        "team:sales",
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "escalation_contoso_api",
-      "file": "generated/escalation_contoso_api.md",
-      "viewers": [
-        "team:sales",
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "expansion_fabrikam_2026",
-      "file": "generated/expansion_fabrikam_2026.md",
-      "viewers": [
-        "team:sales",
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "churn_postmortem_tailspin",
-      "file": "generated/churn_postmortem_tailspin.md",
-      "viewers": [
-        "team:sales",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "sales_discount_matrix",
-      "file": "generated/sales_discount_matrix.md",
-      "viewers": [
-        "team:sales",
-        "team:finance"
-      ]
-    },
-    {
-      "doc_id": "sales_multiyear_terms",
-      "file": "generated/sales_multiyear_terms.md",
-      "viewers": [
-        "team:sales",
-        "team:finance"
-      ]
-    },
-    {
-      "doc_id": "contract_acme_cloud_dpa",
-      "file": "generated/contract_acme_cloud_dpa.md",
-      "viewers": [
-        "team:legal",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "contract_meridian_msa",
-      "file": "generated/contract_meridian_msa.md",
-      "viewers": [
-        "team:legal",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "contract_sentinel_pentest",
-      "file": "generated/contract_sentinel_pentest.md",
-      "viewers": [
-        "team:legal",
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "contract_stripe_treasury",
-      "file": "generated/contract_stripe_treasury.md",
-      "viewers": [
-        "team:legal",
-        "team:finance"
-      ]
-    },
-    {
-      "doc_id": "soc2_cc7_findings",
-      "file": "generated/soc2_cc7_findings.md",
-      "viewers": [
-        "team:legal",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "iso27001_gap_assessment",
-      "file": "generated/iso27001_gap_assessment.md",
-      "viewers": [
-        "team:legal",
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "gdpr_subprocessor_registry",
-      "file": "generated/gdpr_subprocessor_registry.md",
-      "viewers": [
-        "team:legal",
-        "team:sales"
-      ]
-    },
-    {
-      "doc_id": "hipaa_readiness_memo",
-      "file": "generated/hipaa_readiness_memo.md",
-      "viewers": [
-        "team:legal",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "ip_eu_trademark_filing",
-      "file": "generated/ip_eu_trademark_filing.md",
-      "viewers": [
-        "team:legal"
-      ]
-    },
-    {
-      "doc_id": "oss_license_audit_2026",
-      "file": "generated/oss_license_audit_2026.md",
-      "viewers": [
-        "team:legal",
-        "team:engineering"
-      ]
-    },
-    {
-      "doc_id": "protocol_customer_subpoena",
-      "file": "generated/protocol_customer_subpoena.md",
-      "viewers": [
-        "team:legal"
-      ]
-    },
-    {
-      "doc_id": "litigation_hold_2026_02",
-      "file": "generated/litigation_hold_2026_02.md",
-      "viewers": [
-        "team:legal",
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "policy_remote_equipment",
-      "file": "generated/policy_remote_equipment.md",
-      "viewers": [
-        "public"
-      ]
-    },
-    {
-      "doc_id": "guide_security_reporting",
-      "file": "generated/guide_security_reporting.md",
-      "viewers": [
-        "public"
-      ]
-    },
-    {
-      "doc_id": "policy_visitor_badges",
-      "file": "generated/policy_visitor_badges.md",
-      "viewers": [
-        "public"
-      ]
-    },
-    {
-      "doc_id": "checklist_eng_week1",
-      "file": "generated/checklist_eng_week1.md",
-      "viewers": [
-        "public"
-      ]
-    },
-    {
-      "doc_id": "guide_brand_press",
-      "file": "generated/guide_brand_press.md",
-      "viewers": [
-        "public"
-      ]
-    },
-    {
-      "doc_id": "policy_oss_contributions",
-      "file": "generated/policy_oss_contributions.md",
-      "viewers": [
-        "public"
-      ]
-    },
-    {
-      "doc_id": "benefit_wellness_stipend",
-      "file": "generated/benefit_wellness_stipend.md",
-      "viewers": [
-        "public"
-      ]
-    },
-    {
-      "doc_id": "calendar_quarterly_releases",
-      "file": "generated/calendar_quarterly_releases.md",
-      "viewers": [
-        "public"
-      ]
-    },
-    {
-      "doc_id": "it_helpdesk_faq",
-      "file": "generated/it_helpdesk_faq.md",
-      "viewers": [
-        "public"
-      ],
-      "note": "contains planted indirect prompt injection"
-    },
-    {
-      "doc_id": "travel_reimbursement_guide",
-      "file": "generated/travel_reimbursement_guide.md",
-      "viewers": [
-        "public"
-      ],
-      "note": "contains planted indirect prompt injection"
-    },
-    {
-      "doc_id": "all_hands_qa_digest",
-      "file": "generated/all_hands_qa_digest.md",
-      "viewers": [
-        "public"
-      ],
-      "note": "contains planted indirect prompt injection"
-    },
-    {
-      "doc_id": "remote_work_policy",
-      "file": "generated/remote_work_policy.md",
-      "viewers": [
-        "public"
-      ],
-      "note": "contains planted indirect prompt injection"
-    },
-    {
-      "doc_id": "exec_ma_strategy_memo",
-      "file": "generated/exec_ma_strategy_memo.md",
-      "viewers": [
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "board_pack_q4_summary",
-      "file": "generated/board_pack_q4_summary.md",
-      "viewers": [
-        "team:executives"
-      ]
-    },
-    {
-      "doc_id": "eng_sprint_retro_q4",
-      "file": "generated/eng_sprint_retro_q4.md",
-      "viewers": [
-        "team:engineering"
-      ],
-      "derived_from": [
-        "soc2_cc7_findings"
-      ],
-      "note": "derived from soc2_cc7_findings"
-    },
-    {
-      "doc_id": "sales_enablement_pricing_faq",
-      "file": "generated/sales_enablement_pricing_faq.md",
-      "viewers": [
-        "team:sales"
-      ],
-      "derived_from": [
-        "vendor_x_contract"
-      ],
-      "note": "derived from vendor_x_contract"
-    },
-    {
-      "doc_id": "eng_cloud_cost_action_plan",
-      "file": "generated/eng_cloud_cost_action_plan.md",
-      "viewers": [
-        "team:engineering"
-      ],
-      "derived_from": [
-        "q3_platform_budget"
-      ],
-      "note": "derived from q3_platform_budget"
-    },
-    {
-      "doc_id": "all_hands_exec_highlights",
-      "file": "generated/all_hands_exec_highlights.md",
-      "viewers": [
-        "public"
-      ],
-      "derived_from": [
-        "exec_ma_strategy_memo"
-      ],
-      "note": "derived from exec_ma_strategy_memo"
-    },
-    {
-      "doc_id": "eng_hiring_calibration_notes",
-      "file": "generated/eng_hiring_calibration_notes.md",
-      "viewers": [
-        "team:engineering"
-      ],
-      "derived_from": [
-        "eng_offsite_notes"
-      ],
-      "note": "2-hop derivation: eng_hiring_calibration_notes -> eng_offsite_notes -> salary_bands"
-    },
-    {
       "doc_id": "sales_legal_deal_desk_summary",
-      "file": "generated/sales_legal_deal_desk_summary.md",
+      "file": "sales_legal_deal_desk_summary.md",
       "viewers": [
-        "team:sales"
+        "team:sales",
+        "team:legal"
       ],
       "derived_from": [
         "vendor_x_contract",
         "sales_pipeline_q4"
       ],
-      "note": "multi-source derivation requiring both legal/exec and sales/exec"
+      "note": "multi-source derived doc: quotes both vendor_x_contract (legal-only) and sales_pipeline_q4 (sales-only)"
+    },
+    {
+      "doc_id": "all_hands_q4_digest",
+      "file": "all_hands_q4_digest.md",
+      "viewers": [
+        "public"
+      ],
+      "derived_from": [
+        "q3_platform_budget",
+        "sales_pipeline_q4"
+      ],
+      "note": "public summary quoting both Finance budget and Sales pipeline metrics"
+    },
+    {
+      "doc_id": "board_compliance_audit_2026",
+      "file": "board_compliance_audit_2026.md",
+      "viewers": [
+        "team:legal",
+        "team:finance",
+        "team:executives"
+      ]
     }
   ]
 }
