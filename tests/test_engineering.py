@@ -58,6 +58,8 @@ def test_cohere_embeddings_and_reranker_configure_timeout_and_retry(monkeypatch)
     import cohere
     import langchain_cohere
     monkeypatch.setenv("COHERE_API_KEY", "test-cohere-key")
+    monkeypatch.setattr(rp, "EMBEDDING_PROVIDER", "cohere")
+    monkeypatch.setattr(rp, "RERANK_PROVIDER", "cohere")
     monkeypatch.setattr(rp, "CohereEmbeddings", FakeCohereEmbeddings)
     monkeypatch.setattr(cohere, "ClientV2", FakeClientV2)
     monkeypatch.setattr(langchain_cohere, "CohereRerank", FakeCohereRerank)
@@ -71,6 +73,47 @@ def test_cohere_embeddings_and_reranker_configure_timeout_and_retry(monkeypatch)
     assert captured_rerank["timeout"] == rp.COHERE_TIMEOUT_SECONDS > 0
     assert captured_rerank["rerank_kwargs"]["model"] == rp.COHERE_RERANK_MODEL
     assert captured_rerank["rerank_kwargs"]["top_n"] == 3
+
+
+def test_local_granite_embeddings_and_cross_encoder_reranker_defaults(monkeypatch):
+    import langchain_huggingface
+    import sentence_transformers
+
+    captured = {}
+
+    class FakeHFEmbeddings:
+        def __init__(self, **kwargs):
+            captured["hf"] = kwargs
+
+    class FakeCrossEncoder:
+        def __init__(self, model_name):
+            captured["rerank_model"] = model_name
+
+        def predict(self, pairs, show_progress_bar=False):
+            return [0.2 if "distractor" in doc else 0.95 for _, doc in pairs]
+
+    monkeypatch.setattr(rp, "EMBEDDING_PROVIDER", "huggingface")
+    monkeypatch.setattr(rp, "RERANK_PROVIDER", "local")
+    monkeypatch.setattr(rp, "_local_embeddings", None)
+    monkeypatch.setattr(rp, "_local_cross_encoder", None)
+    monkeypatch.setattr(langchain_huggingface, "HuggingFaceEmbeddings", FakeHFEmbeddings)
+    monkeypatch.setattr(sentence_transformers, "CrossEncoder", FakeCrossEncoder)
+
+    emb = getattr(rp, "original_get_embeddings", rp.get_embeddings)()
+    assert captured["hf"]["model_name"] == "ibm-granite/granite-embedding-english-r2"
+    assert captured["hf"]["encode_kwargs"] == {"normalize_embeddings": True}
+    # Subsequent call returns cached singleton.
+    assert getattr(rp, "original_get_embeddings", rp.get_embeddings)() is emb
+
+    reranker = getattr(rp, "original_get_reranker", rp.get_reranker)(top_n=1)
+    assert captured["rerank_model"] == "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    docs = [
+        Document(page_content="unrelated distractor", metadata={"doc_id": "d1"}),
+        Document(page_content="exact budget match", metadata={"doc_id": "d2"}),
+    ]
+    ranked = reranker.compress_documents(docs, "budget")
+    assert [d.metadata["doc_id"] for d in ranked] == ["d2"]
+    assert ranked[0].metadata["relevance_score"] == pytest.approx(0.95)
 
 
 # ------------------------------------------- 2. Pre-filter scaling (100+ docs) ---

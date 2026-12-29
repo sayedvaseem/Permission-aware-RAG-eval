@@ -150,3 +150,52 @@ def test_evaluate_warms_embed_cache_once_across_all_configs(tmp_path, monkeypatc
     assert embed_calls == ["How many holidays?"]
     assert embed_cache.new_calls == 1
     assert len(results) == 2
+
+
+def test_score_ragas_items_uses_sequential_run_config_and_fails_fast(monkeypatch):
+    import types
+    captured = {}
+
+    class FakeDF:
+        def __contains__(self, col):
+            return col in ("faithfulness", "answer_relevancy")
+
+        def __getitem__(self, col):
+            class Series:
+                def dropna(self):
+                    return self
+
+                def mean(self):
+                    return 0.9
+            return Series()
+
+    class FakeResult:
+        def to_pandas(self):
+            return FakeDF()
+
+    def fake_ragas_eval(dataset, metrics, llm, embeddings, run_config, raise_exceptions, show_progress):
+        captured["max_workers"] = run_config.max_workers
+        captured["max_retries"] = run_config.max_retries
+        captured["raise_exceptions"] = raise_exceptions
+        captured["bypass_n"] = llm.bypass_n
+        captured["llm_n"] = llm.langchain_llm.n
+        captured["strictness"] = next(m.strictness for m in metrics if hasattr(m, "strictness"))
+        return FakeResult()
+
+    fake_ragas = types.ModuleType("ragas")
+    fake_ragas.RunConfig = __import__("ragas").RunConfig
+    fake_ragas.evaluate = fake_ragas_eval
+    monkeypatch.setitem(__import__("sys").modules, "ragas", fake_ragas)
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    monkeypatch.setattr(rp, "get_embeddings", lambda: types.SimpleNamespace(
+        embed_documents=lambda x: [[0.1]], embed_query=lambda x: [0.1]
+    ))
+
+    res = rag_eval.score_ragas_items([{"question": "q", "answer": "a", "contexts": ["c"]}])
+    assert res["available"] is True
+    assert captured["max_workers"] == 1
+    assert captured["max_retries"] == 1
+    assert captured["raise_exceptions"] is True
+    assert captured["bypass_n"] is True
+    assert captured["llm_n"] == 1
+    assert captured["strictness"] == 1

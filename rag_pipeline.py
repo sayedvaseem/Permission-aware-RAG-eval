@@ -35,10 +35,18 @@ load_dotenv()
 DOCUMENTS_DIR = Path(os.getenv("DOCUMENTS_DIR", "documents"))
 CHROMA_DIR = Path(os.getenv("CHROMA_DIR", "db/chrom_db"))
 COLLECTION_NAME = os.getenv("CHROMA_COLLECTION", "enterprise_docs")
+EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "huggingface").strip().lower()
+LOCAL_EMBEDDING_MODEL = os.getenv(
+    "LOCAL_EMBEDDING_MODEL", "ibm-granite/granite-embedding-english-r2"
+).strip()
 COHERE_EMBEDDING_MODEL = os.getenv("COHERE_EMBEDDING_MODEL", "embed-v5.0-pro")
+RERANK_PROVIDER = os.getenv("RERANK_PROVIDER", "local").strip().lower()
+LOCAL_RERANK_MODEL = os.getenv(
+    "LOCAL_RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"
+).strip()
 COHERE_RERANK_MODEL = os.getenv("COHERE_RERANK_MODEL", "rerank-v5.0-pro")
 COHERE_TIMEOUT_SECONDS = float(os.getenv("COHERE_TIMEOUT_SECONDS", "15"))
-COHERE_MAX_RETRIES = int(os.getenv("COHERE_MAX_RETRIES", "4"))
+COHERE_MAX_RETRIES = int(os.getenv("COHERE_MAX_RETRIES", "2"))
 LLM_MODEL = os.getenv("LLM_MODEL", "")
 TOP_K = int(os.getenv("RAG_TOP_K", "3"))
 RERANK_FETCH_K = int(os.getenv("RAG_RERANK_CANDIDATES", "15"))
@@ -64,34 +72,89 @@ logger = logging.getLogger("enterprise-rag")
 _vector_store: Optional[Chroma] = None
 _keyword_index: Any = None
 _spicedb_client: Any = None
+_local_embeddings: Any = None
+_local_cross_encoder: Any = None
 
+
+def embedding_model_name() -> str:
+    return COHERE_EMBEDDING_MODEL if EMBEDDING_PROVIDER == "cohere" else LOCAL_EMBEDDING_MODEL
+
+
+def rerank_model_name() -> str:
+    return COHERE_RERANK_MODEL if RERANK_PROVIDER == "cohere" else LOCAL_RERANK_MODEL
+
+
+class LocalCrossEncoderRerank:
+    """Local sentence-transformers CrossEncoder reranker compatible with CohereRerank."""
+
+    def __init__(self, encoder: Any, top_n: int = 3) -> None:
+        self.encoder = encoder
+        self.top_n = top_n
+
+    def compress_documents(
+        self, documents: Sequence[Document], query: str, callbacks: Any = None
+    ) -> List[Document]:
+        docs = list(documents)
+        if not docs:
+            return []
+        pairs = [(query, d.page_content) for d in docs]
+        scores = self.encoder.predict(pairs, show_progress_bar=False)
+        ranked = sorted(
+            zip(docs, scores),
+            key=lambda item: float(item[1]),
+            reverse=True,
+        )
+        compressed: List[Document] = []
+        for doc, score in ranked[: self.top_n]:
+            copy = Document(page_content=doc.page_content, metadata=dict(doc.metadata))
+            copy.metadata["relevance_score"] = float(score)
+            compressed.append(copy)
+        return compressed
 
 
 # -----------------------------------------------------------------------------
 # Client initialization
 # -----------------------------------------------------------------------------
 
-def get_embeddings() -> CohereEmbeddings:
-    """Return the same embedding model for indexing and querying."""
-    if not os.getenv("COHERE_API_KEY"):
-        raise RuntimeError("COHERE_API_KEY is missing. Add it to your .env file.")
-    return CohereEmbeddings(
-        model=COHERE_EMBEDDING_MODEL,
-        request_timeout=COHERE_TIMEOUT_SECONDS,
-        max_retries=COHERE_MAX_RETRIES,
-    )
+def get_embeddings():
+    """Return the configured embedding model (IBM Granite local by default, or Cohere)."""
+    global _local_embeddings
+    if EMBEDDING_PROVIDER == "cohere":
+        if not os.getenv("COHERE_API_KEY"):
+            raise RuntimeError("COHERE_API_KEY is missing. Add it to your .env file.")
+        return CohereEmbeddings(
+            model=COHERE_EMBEDDING_MODEL,
+            request_timeout=COHERE_TIMEOUT_SECONDS,
+            max_retries=COHERE_MAX_RETRIES,
+        )
+    if _local_embeddings is None:
+        from langchain_huggingface import HuggingFaceEmbeddings
+
+        _local_embeddings = HuggingFaceEmbeddings(
+            model_name=LOCAL_EMBEDDING_MODEL,
+            encode_kwargs={"normalize_embeddings": True},
+        )
+    return _local_embeddings
 
 
 def get_reranker(top_n: int = TOP_K):
-    """Return the Cohere reranker for compressing candidate chunks."""
-    api_key = os.getenv("COHERE_API_KEY")
-    if not api_key:
-        raise RuntimeError("COHERE_API_KEY is missing. Add it to your .env file.")
-    import cohere
-    from langchain_cohere import CohereRerank
+    """Return the configured reranker (local CrossEncoder by default, or Cohere)."""
+    global _local_cross_encoder
+    if RERANK_PROVIDER == "cohere":
+        api_key = os.getenv("COHERE_API_KEY")
+        if not api_key:
+            raise RuntimeError("COHERE_API_KEY is missing. Add it to your .env file.")
+        import cohere
+        from langchain_cohere import CohereRerank
 
-    client = cohere.ClientV2(api_key, timeout=COHERE_TIMEOUT_SECONDS)
-    return CohereRerank(client=client, model=COHERE_RERANK_MODEL, top_n=top_n)
+        client = cohere.ClientV2(api_key, timeout=COHERE_TIMEOUT_SECONDS)
+        return CohereRerank(client=client, model=COHERE_RERANK_MODEL, top_n=top_n)
+
+    if _local_cross_encoder is None:
+        from sentence_transformers import CrossEncoder
+
+        _local_cross_encoder = CrossEncoder(LOCAL_RERANK_MODEL)
+    return LocalCrossEncoderRerank(_local_cross_encoder, top_n=top_n)
 
 
 def get_spicedb_client():

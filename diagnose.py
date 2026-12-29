@@ -25,9 +25,14 @@ import spicedb_setup  # noqa: E402
 # Configuration
 # -----------------------------------------------------------------------------
 
-DEFAULT_ENV_VARS = (
-    "SPICEDB_TOKEN", "JWT_SECRET", "DEMO_PASSWORD", "COHERE_API_KEY", "GROQ_API_KEY",
-)
+def default_env_vars() -> Sequence[str]:
+    base = ["SPICEDB_TOKEN", "JWT_SECRET", "DEMO_PASSWORD", "GROQ_API_KEY"]
+    if rp.EMBEDDING_PROVIDER == "cohere" or rp.RERANK_PROVIDER == "cohere":
+        base.append("COHERE_API_KEY")
+    return tuple(base)
+
+
+DEFAULT_ENV_VARS = ("SPICEDB_TOKEN", "JWT_SECRET", "DEMO_PASSWORD", "GROQ_API_KEY")
 GRPC_TIMEOUT_SECONDS = 5
 
 logger = logging.getLogger("enterprise-rag")
@@ -165,8 +170,8 @@ def check_llm_key() -> Check:
 # 2. Run everything
 # -----------------------------------------------------------------------------
 
-def run_checks(env_vars: Sequence[str] = DEFAULT_ENV_VARS, include_llm: bool = False) -> List[Check]:
-    checks = [check_environment(env_vars)]
+def run_checks(env_vars: Optional[Sequence[str]] = None, include_llm: bool = False) -> List[Check]:
+    checks = [check_environment(env_vars if env_vars is not None else default_env_vars())]
 
     reachable = check_spicedb_reachable()
     checks.append(reachable)

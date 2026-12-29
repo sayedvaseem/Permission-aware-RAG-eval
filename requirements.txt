@@ -7,6 +7,9 @@ langchain-community
 langchain-chroma
 langchain-text-splitters
 langchain-cohere
+langchain-huggingface
+sentence-transformers
+torch
 langchain-docling
 docling-slim[format-pdf-docling]
 pypdf

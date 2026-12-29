@@ -184,12 +184,13 @@ class CachedLLM:
     - limit stops the run after that many NEW calls, so you can spend a daily quota on purpose.
     """
 
-    def __init__(self, generate: Callable[[str, str], str], path: Path = LLM_CACHE_PATH,
+    def __init__(self, generate: Callable[[str, str], str], path: Optional[Path] = None,
                  limit: Optional[int] = None, pause: float = 0.0):
-        self.generate, self.path, self.limit, self.pause = generate, path, limit, pause
+        resolved_path = path or (RESULTS_DIR / "llm_cache.json")
+        self.generate, self.path, self.limit, self.pause = generate, resolved_path, limit, pause
         self.slept = 0.0          # total seconds spent waiting on purpose (not counted as latency)
         self._last_call_end: Optional[float] = None
-        self.cache: Dict[str, str] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        self.cache: Dict[str, str] = json.loads(resolved_path.read_text(encoding="utf-8")) if resolved_path.exists() else {}
         self.new_calls = 0
         self.hits = 0
         self.run_index = 0
@@ -247,7 +248,7 @@ class CachedLLM:
 class _CohereDiskCache:
     """Shared pacing, 429 backoff, and JSON disk cache for Cohere calls."""
 
-    def __init__(self, path: Path, pause: float = 0.0, max_retries: int = 4):
+    def __init__(self, path: Path, pause: float = 0.0, max_retries: int = 2):
         self.path = path
         self.pause = pause
         self.max_retries = max_retries
@@ -287,20 +288,32 @@ class _CohereDiskCache:
                 self._last_call_end = time.monotonic()
 
 
+def _single_attempt_embeddings():
+    emb = rp.get_embeddings()
+    if hasattr(emb, "max_retries"):
+        emb.max_retries = 1
+    return emb
+
+
 class CachedEmbeddings(_CohereDiskCache):
     """Caches Cohere query embeddings on disk so repeated questions across configs cost 0 calls."""
 
     def __init__(
         self,
         base_embeddings,
-        path: Path = EMBED_CACHE_PATH,
+        path: Optional[Path] = None,
         model: Optional[str] = None,
         pause: float = 1.5,
-        max_retries: int = 4,
+        max_retries: int = 2,
     ):
-        super().__init__(path=path, pause=pause, max_retries=max_retries)
+        super().__init__(path=path or (RESULTS_DIR / "embed_cache.json"), pause=pause, max_retries=max_retries)
         self.base = base_embeddings
-        self.model = model or rp.COHERE_EMBEDDING_MODEL
+        inferred_model = (
+            getattr(base_embeddings, "model_name", None)
+            or getattr(base_embeddings, "model", None)
+            or type(base_embeddings).__name__
+        )
+        self.model = model or str(inferred_model)
 
     def _key(self, text: str) -> str:
         return hashlib.sha256(f"{self.model}|{text}".encode("utf-8")).hexdigest()
@@ -333,14 +346,16 @@ class CachedReranker(_CohereDiskCache):
     def __init__(
         self,
         base_factory: Callable[[int], object],
-        path: Path = RERANK_CACHE_PATH,
+        path: Optional[Path] = None,
         model: Optional[str] = None,
         pause: float = 1.5,
-        max_retries: int = 4,
+        max_retries: int = 2,
     ):
-        super().__init__(path=path, pause=pause, max_retries=max_retries)
+        super().__init__(path=path or (RESULTS_DIR / "rerank_cache.json"), pause=pause, max_retries=max_retries)
         self.base_factory = base_factory
-        self.model = model or rp.COHERE_RERANK_MODEL
+        self.model = model or (
+            rp.rerank_model_name() if hasattr(rp, "rerank_model_name") else rp.COHERE_RERANK_MODEL
+        )
         self.top_n = rp.TOP_K
 
     def for_top_n(self, top_n: int) -> "CachedReranker":
@@ -609,10 +624,10 @@ def score_ragas_items(items: List[dict]) -> dict:
     try:
         from datasets import Dataset
         from langchain_openai import ChatOpenAI
-        from ragas import evaluate as ragas_evaluate
+        from ragas import RunConfig, evaluate as ragas_evaluate
         from ragas.embeddings import LangchainEmbeddingsWrapper
         from ragas.llms import LangchainLLMWrapper
-        from ragas.metrics import answer_relevancy, faithfulness
+        from ragas.metrics import AnswerRelevancy, Faithfulness
     except ImportError as exc:
         return {
             "available": False,
@@ -636,15 +651,23 @@ def score_ragas_items(items: List[dict]) -> dict:
                 base_url=rp.GROQ_BASE_URL,
                 api_key=api_key,
                 temperature=0,
-                max_retries=rp.GROQ_MAX_RETRIES,
-            )
+                n=1,
+                max_retries=0,
+                extra_body={"reasoning_effort": rp.GROQ_REASONING_EFFORT},
+            ),
+            bypass_n=True,
         )
-        judge_embeddings = LangchainEmbeddingsWrapper(rp.get_embeddings())
+        # Keep Ragas sequential (max_workers=1) and fail fast (max_retries=1) to avoid
+        # 16-worker parallel bursts and 10x nested retries on free-tier APIs. Also set
+        # strictness=1 and bypass_n=True because Groq rejects completions with n > 1.
+        judge_embeddings = LangchainEmbeddingsWrapper(_single_attempt_embeddings())
         result = ragas_evaluate(
             dataset,
-            metrics=[faithfulness, answer_relevancy],
+            metrics=[Faithfulness(), AnswerRelevancy(strictness=1)],
             llm=judge_llm,
             embeddings=judge_embeddings,
+            run_config=RunConfig(timeout=45, max_retries=1, max_wait=10, max_workers=1),
+            raise_exceptions=True,
             show_progress=False,
         )
         df = result.to_pandas()
@@ -993,8 +1016,12 @@ def main() -> None:
 
     llm = None if args.retrieval_only else CachedLLM(rp.generate_answer, limit=args.llm_limit,
                                                      pause=args.llm_pause)
-    embed_cache = None if args.no_cohere_cache else CachedEmbeddings(rp.get_embeddings(), pause=args.cohere_pause)
-    rerank_cache = None if args.no_cohere_cache else CachedReranker(rp.get_reranker, pause=args.cohere_pause)
+    embed_pause = args.cohere_pause if rp.EMBEDDING_PROVIDER == "cohere" else 0.0
+    rerank_pause = args.cohere_pause if rp.RERANK_PROVIDER == "cohere" else 0.0
+    embed_cache = None if args.no_cohere_cache else CachedEmbeddings(
+        _single_attempt_embeddings(), pause=embed_pause
+    )
+    rerank_cache = None if args.no_cohere_cache else CachedReranker(rp.get_reranker, pause=rerank_pause)
 
     try:
         results = evaluate(

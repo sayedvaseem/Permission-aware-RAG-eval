@@ -579,8 +579,10 @@ def run_batch_eval(body: BatchEvalRequest, _: auth.Identity = Depends(current_id
     llm = None if body.retrieval_only else rag_eval.CachedLLM(
         rp.generate_answer, limit=body.llm_limit, pause=10.0
     )
-    embed_cache = rag_eval.CachedEmbeddings(rp.get_embeddings(), pause=1.0)
-    rerank_cache = rag_eval.CachedReranker(rp.get_reranker, pause=1.0)
+    embed_pause = 1.5 if rp.EMBEDDING_PROVIDER == "cohere" else 0.0
+    rerank_pause = 1.5 if rp.RERANK_PROVIDER == "cohere" else 0.0
+    embed_cache = rag_eval.CachedEmbeddings(rag_eval._single_attempt_embeddings(), pause=embed_pause)
+    rerank_cache = rag_eval.CachedReranker(rp.get_reranker, pause=rerank_pause)
     try:
         results = rag_eval.evaluate(
             selected,
