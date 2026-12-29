@@ -8,7 +8,6 @@ langchain-chroma
 langchain-text-splitters
 langchain-cohere
 langchain-docling
-<<<<<<< HEAD
 docling-slim[format-pdf-docling]
 pypdf
 openai          # SDK used to talk to Groq (OpenAI-compatible)
@@ -27,11 +26,3 @@ streamlit
 # tests
 pytest
 httpx
-=======
-langchain-google-genai
-google-genai
-openpyxl
-python-dotenv
-# tests
-pytest
->>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9

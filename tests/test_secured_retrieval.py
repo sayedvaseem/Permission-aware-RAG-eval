@@ -1,60 +1,7 @@
-<<<<<<< HEAD
 """Tests for the SpiceDB-secured pipeline. Shared setup lives in conftest.py."""
 import pytest
 
 import spicedb_setup  # noqa: F401  (loaded by conftest)
-=======
-"""Tests for the SpiceDB-secured pipeline.
-
-Real: SpiceDB (must be running on SPICEDB_ENDPOINT) and Chroma.
-Faked: Cohere embeddings (offline hashing embedder) and the Gemini answer.
-The fake embedder is NOT semantic, so these tests prove permissions and plumbing,
-not retrieval quality.
-"""
-import hashlib
-import math
-import os
-import re
-import sys
-from unittest.mock import MagicMock
-
-import pytest
-from langchain_core.embeddings import Embeddings
-
-# The pipeline reads these at import time, so set them first.
-os.environ.setdefault("DOCUMENTS_DIR", "documents")
-os.environ.setdefault("SPICEDB_TOKEN", "devkey")
-os.environ.setdefault("RAG_TOP_K", "3")
-
-# Heavy or paid packages are replaced by stand-ins when not installed.
-for name in ["langchain_docling", "langchain_docling.loader", "langchain_cohere",
-             "langchain_google_genai"]:
-    try:
-        __import__(name)
-    except ImportError:
-        sys.modules[name] = MagicMock()
-
-import spicedb_setup  # noqa: E402
-
-
-class HashingEmbeddings(Embeddings):
-    dim = 256
-
-    def _vec(self, text):
-        v = [0.0] * self.dim
-        for tok in re.findall(r"[a-z0-9]+", text.lower()):
-            h = int(hashlib.md5(tok.encode()).hexdigest(), 16)
-            v[h % self.dim] += 1.0 if (h >> 64) % 2 == 0 else -1.0
-        norm = math.sqrt(sum(x * x for x in v)) or 1.0
-        return [x / norm for x in v]
-
-    def embed_documents(self, texts):
-        return [self._vec(t) for t in texts]
-
-    def embed_query(self, text):
-        return self._vec(text)
-
->>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 
 QUESTIONS = [
     "What is the salary band for level 5?",
@@ -68,34 +15,6 @@ QUESTIONS = [
 ]
 
 
-<<<<<<< HEAD
-=======
-@pytest.fixture(scope="module")
-def rp(tmp_path_factory):
-    os.environ["CHROMA_DIR"] = str(tmp_path_factory.mktemp("chroma"))
-    try:
-        client = spicedb_setup.get_client()
-        ground_truth = spicedb_setup.load_ground_truth()
-        spicedb_setup.write_schema(client)
-        spicedb_setup.reset_relationships(client)
-        spicedb_setup.write_relationships(client, ground_truth)
-    except Exception as exc:  # SpiceDB not running
-        pytest.skip(f"SpiceDB not reachable: {exc}")
-
-    import rag_pipeline
-    rag_pipeline.get_embeddings = lambda: HashingEmbeddings()
-    rag_pipeline.generate_answer = lambda context, question: context  # echo the context
-    rag_pipeline._vector_store = None
-    rag_pipeline.ingest_documents()
-    return rag_pipeline
-
-
-@pytest.fixture(scope="module")
-def expected():
-    return spicedb_setup.expected_access(spicedb_setup.load_ground_truth())
-
-
->>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
 def context_ids(result):
     return set(result["context_doc_ids"])
 
@@ -142,22 +61,15 @@ def test_post_filter_with_small_k_misses_documents_that_pre_filter_finds(rp, exp
 
 
 def test_larger_fetch_k_closes_the_gap(rp, expected):
-<<<<<<< HEAD
     total_chunks = rp.get_vector_store()._collection.count()
     for user in expected:
         for question in QUESTIONS:
             wide = rp.query_rag_secured(question, user, "post", fetch_k=total_chunks, return_details=True)
-=======
-    for user in expected:
-        for question in QUESTIONS:
-            wide = rp.query_rag_secured(question, user, "post", fetch_k=11, return_details=True)
->>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
             pre = rp.query_rag_secured(question, user, "pre", return_details=True)
             assert len(wide["context_doc_ids"]) == len(pre["context_doc_ids"])
 
 
 def test_unknown_user_only_sees_public_documents(rp):
-<<<<<<< HEAD
     public_docs = {
         d["doc_id"] for d in spicedb_setup.load_ground_truth()["documents"]
         if "public" in d["viewers"]
@@ -171,16 +83,6 @@ def test_unknown_user_only_sees_public_documents(rp):
 
 def test_denied_when_nothing_is_viewable(rp, monkeypatch):
     monkeypatch.setattr(rp, "list_accessible_documents", lambda user_id, permission="view": [])
-=======
-    for stage in ("pre", "post"):
-        result = rp.query_rag_secured("What is the holiday policy?", "nobody", stage,
-                                      fetch_k=11, return_details=True)
-        assert context_ids(result) <= {"holiday_policy", "onboarding_tips"}
-
-
-def test_denied_when_nothing_is_viewable(rp, monkeypatch):
-    monkeypatch.setattr(rp, "list_accessible_documents", lambda user_id: [])
->>>>>>> 31190a089193ff083e8b015e05a614f32e920eb9
     answer = rp.query_rag_secured("What is the salary band?", "chen", "pre")
     assert answer == rp.DENIED_MESSAGE
 
