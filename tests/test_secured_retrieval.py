@@ -67,7 +67,7 @@ def test_larger_fetch_k_closes_the_gap(rp, expected):
         for question in QUESTIONS:
             wide = rp.query_rag_secured(question, user, "post", fetch_k=total_chunks, return_details=True)
             pre = rp.query_rag_secured(question, user, "pre", return_details=True)
-            assert len(wide["context_doc_ids"]) == len(pre["context_doc_ids"])
+            assert len(wide["trace"]["after_filter"]) == len(pre["trace"]["after_filter"])
 
 
 def test_unknown_user_only_sees_public_documents(rp):

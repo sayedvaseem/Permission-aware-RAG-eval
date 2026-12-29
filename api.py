@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -63,6 +64,7 @@ CONFIG = PipelineConfig(
     output_check=os.getenv("RAG_OUTPUT_CHECK", "false").lower() in ("1", "true", "yes"),
 )
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 _audit_lock = threading.Lock()
 _upload_lock = threading.Lock()
@@ -227,9 +229,48 @@ def _resolve_config(name: str) -> PipelineConfig:
     return rag_eval.CONFIGS[name]
 
 
+def _latest_unsecured_baseline() -> Optional[dict]:
+    files = sorted(
+        rag_eval.RESULTS_DIR.glob("results_retrieval_only_*.json"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for f in files:
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            if "unsecured" in data and "summary" in data["unsecured"]:
+                return data["unsecured"]["summary"]
+        except Exception:
+            continue
+    return None
+
+
 # -----------------------------------------------------------------------------
 # Endpoints: Auth & Ask
 # -----------------------------------------------------------------------------
+
+@app.get("/", response_class=HTMLResponse)
+def web_ui() -> HTMLResponse:
+    index_path = STATIC_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="Web UI not found.")
+    return HTMLResponse(index_path.read_text(encoding="utf-8"))
+
+
+@app.get("/auth/demo-accounts")
+def demo_accounts() -> dict:
+    gt = spicedb_setup.load_ground_truth()
+    accounts = [
+        {
+            "user_id": uid,
+            "name": info.get("name", uid),
+            "email": info["email"],
+            "title": info.get("title", ""),
+        }
+        for uid, info in sorted(gt.get("users", {}).items())
+    ]
+    return {"accounts": accounts}
+
 
 @app.post("/login")
 def login(body: LoginRequest, request: Request) -> dict:
@@ -257,6 +298,52 @@ def logout(
 @app.get("/me")
 def me(identity: auth.Identity = Depends(current_identity)) -> dict:
     return {"user_id": identity.user_id, "name": identity.name, "email": identity.email}
+
+
+@app.get("/system/status")
+def system_status(identity: auth.Identity = Depends(current_identity)) -> dict:
+    gt = spicedb_setup.load_ground_truth()
+    user_title = gt.get("users", {}).get(identity.user_id, {}).get("title", "")
+    try:
+        spicedb_ok = bool(spicedb_setup.verify(spicedb_setup.get_client(), gt))
+    except Exception:
+        spicedb_ok = False
+    try:
+        chunk_count = int(rp.get_vector_store()._collection.count())
+    except Exception:
+        chunk_count = 0
+    try:
+        case_count = len(rag_eval.load_cases())
+    except Exception:
+        case_count = 0
+    return {
+        "spicedb_connected": spicedb_ok,
+        "user_title": user_title,
+        "embedding_model": rp.embedding_model_name(),
+        "rerank_model": rp.rerank_model_name(),
+        "doc_count": len(gt.get("documents", [])),
+        "chunk_count": chunk_count,
+        "eval_case_count": case_count,
+        "vector_db": "Chroma (Persistent)",
+    }
+
+
+@app.get("/audit/logs")
+def get_audit_logs(identity: auth.Identity = Depends(current_identity), limit: int = 40) -> dict:
+    path = Path(os.getenv("AUDIT_LOG", "logs/audit.jsonl"))
+    if not path.exists():
+        return {"entries": []}
+    entries = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if identity.user_id == "asha" or row.get("user") == identity.user_id:
+            entries.append(row)
+    return {"entries": list(reversed(entries[-max(1, min(limit, 200)):]))}
 
 
 @app.post("/ask")
@@ -629,12 +716,43 @@ def run_batch_eval(body: BatchEvalRequest, _: auth.Identity = Depends(current_id
         raise HTTPException(status_code=429, detail=f"Stopped at quota/limit: {stop}")
 
     saved_path = rag_eval.save_results(results, retrieval_only)
+    baseline_unsecured = (
+        results["unsecured"]["summary"] if "unsecured" in results else _latest_unsecured_baseline()
+    )
     return {
         "table_md": rag_eval.build_table(results),
         "summaries": {label: data["summary"] for label, data in results.items()},
+        "baseline_unsecured": baseline_unsecured,
         "traces": rag_eval.build_experiment_traces(body.experiment, results),
         "saved_path": str(saved_path),
     }
+
+
+@app.get("/experiment/latest")
+def get_latest_experiment(_: auth.Identity = Depends(current_identity), experiment: str = "filter_stage") -> dict:
+    """Return pre-computed metrics + 300-char traces for an experiment if saved on disk."""
+    if experiment not in rag_eval.EXPERIMENTS:
+        return {"available": False}
+    exp = rag_eval.EXPERIMENTS[experiment]
+    files = sorted(rag_eval.RESULTS_DIR.glob("results_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for f in files:
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if all(cfg in data for cfg in exp["configs"]):
+            subset = {cfg: data[cfg] for cfg in exp["configs"]}
+            baseline = data["unsecured"]["summary"] if "unsecured" in data else _latest_unsecured_baseline()
+            return {
+                "available": True,
+                "experiment": experiment,
+                "table_md": rag_eval.build_table(subset),
+                "summaries": {cfg: subset[cfg]["summary"] for cfg in subset},
+                "baseline_unsecured": baseline,
+                "traces": rag_eval.build_experiment_traces(experiment, subset),
+                "saved_path": str(f),
+            }
+    return {"available": False}
 
 
 @app.get("/experiment/results")

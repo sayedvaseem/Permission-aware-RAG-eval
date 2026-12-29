@@ -270,3 +270,45 @@ def test_streamlit_three_tab_ui_renders_and_preserves_ask_flow(isolated_env, mon
     page.button[0].click().run()
     assert not page.exception
     assert any("holiday_policy" in c.value for c in page.caption)
+
+
+def test_swiss_editorial_web_ui_and_metadata_endpoints(isolated_env, monkeypatch, tmp_path):
+    client, _, _ = isolated_env
+    monkeypatch.setenv("AUDIT_LOG", str(tmp_path / "audit.jsonl"))
+
+    # Root serves the static UI HTML without requiring auth.
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "Secure Enterprise RAG" in home.text
+    assert "Document Leak Rate" in home.text
+    assert "Behind the Scenes: Chunk-Level Pipeline Trace" in home.text
+
+    # Demo accounts list is safe and non-secret.
+    demo = client.get("/auth/demo-accounts")
+    assert demo.status_code == 200
+    emails = {a["email"] for a in demo.json()["accounts"]}
+    assert {"ben@company.com", "chen@company.com"} <= emails
+    assert PASSWORD not in demo.text
+
+    # Protected UI endpoints require auth, then return live metadata and audit entries.
+    assert client.get("/system/status").status_code == 401
+    assert client.get("/audit/logs").status_code == 401
+
+    ben = _login(client, "ben")
+    assert client.get("/me", headers=ben).json()["user_id"] == "ben"
+    status_data = client.get("/system/status", headers=ben).json()
+    assert status_data["user_title"] == "Finance Manager"
+    assert status_data["chunk_count"] >= 2
+    assert status_data["spicedb_connected"] is True
+
+    client.post("/ask", headers=ben, json={"question": "How many holidays do we have?"})
+    audit_data = client.get("/audit/logs", headers=ben).json()
+    assert len(audit_data["entries"]) == 1
+    assert audit_data["entries"][0]["user"] == "ben"
+
+    monkeypatch.setenv("ENABLE_EXPERIMENT_LAB", "true")
+    assert client.get("/experiment/latest?experiment=filter_stage", headers=ben).json()["available"] is False
+    client.post("/experiment/eval", headers=ben, json={"experiment": "filter_stage", "max_cases": 2})
+    latest = client.get("/experiment/latest?experiment=filter_stage", headers=ben).json()
+    assert latest["available"] is True
+    assert latest["traces"]

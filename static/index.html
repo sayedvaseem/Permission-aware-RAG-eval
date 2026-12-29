@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Secure Enterprise RAG</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-canvas: #F8FAFC;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F1F5F9;
+      --border: #E2E8F0;
+      --border-strong: #CBD5E1;
+      --ink: #0F172A;
+      --ink-secondary: #475569;
+      --ink-muted: #64748B;
+      --cobalt: #2563EB;
+      --cobalt-bg: #EFF6FF;
+      --emerald: #059669;
+      --emerald-bg: #ECFDF5;
+      --emerald-border: #A7F3D0;
+      --crimson: #DC2626;
+      --crimson-bg: #FEF2F2;
+      --crimson-border: #FECACA;
+      --amber: #D97706;
+      --amber-bg: #FFFBEB;
+      --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --radius: 8px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg-canvas); color: var(--ink); font-family: var(--sans); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+    button, input, select, textarea { font-family: inherit; font-size: 13px; }
+    .mono { font-family: var(--mono); }
+
+    .app-shell { display: flex; min-height: 100vh; }
+
+    /* Sidebar */
+    .sidebar {
+      width: 248px; flex-shrink: 0; background: var(--bg-surface);
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 18px 14px; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    }
+    .brand { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 18px; }
+    .brand-left { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+    .version-pill { font-family: var(--mono); font-size: 11px; color: var(--ink-muted); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 999px; padding: 1px 7px; }
+
+    .nav-list { display: flex; flex-direction: column; gap: 4px; }
+    .nav-item {
+      display: flex; align-items: center; gap: 10px; width: 100%;
+      background: transparent; border: none; border-radius: 6px;
+      padding: 8px 10px; color: var(--ink-secondary); font-weight: 500;
+      cursor: pointer; text-align: left; transition: background 0.12s ease, color 0.12s ease;
+    }
+    .nav-item:hover { background: var(--bg-canvas); color: var(--ink); }
+    .nav-item.active { background: var(--bg-subtle); color: var(--ink); font-weight: 600; }
+    .nav-icon { width: 16px; height: 16px; opacity: 0.72; flex-shrink: 0; }
+    .nav-item.active .nav-icon { opacity: 1; }
+
+    .sidebar-footer { display: flex; flex-direction: column; gap: 14px; padding-top: 16px; }
+    .account-card {
+      border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 12px; background: var(--bg-surface); box-shadow: var(--shadow-sm);
+    }
+    .account-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .account-name { font-weight: 600; font-size: 13.5px; color: var(--ink); }
+    .account-meta { font-size: 12px; color: var(--ink-muted); margin-top: 1px; word-break: break-all; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 11px; font-weight: 600; padding: 2px 7px;
+      border-radius: 999px; white-space: nowrap;
+    }
+    .pill-green { color: var(--emerald); background: var(--emerald-bg); border: 1px solid var(--emerald-border); }
+    .pill-red { color: var(--crimson); background: var(--crimson-bg); border: 1px solid var(--crimson-border); }
+    .pill-amber { color: var(--amber); background: var(--amber-bg); border: 1px solid #FDE68A; }
+    .pill-neutral { color: var(--ink-secondary); background: var(--bg-subtle); border: 1px solid var(--border); }
+
+    .btn-outline {
+      width: 100%; margin-top: 10px; background: var(--bg-surface);
+      border: 1px solid var(--border-strong); color: var(--ink);
+      border-radius: 6px; padding: 6px 10px; font-weight: 500; cursor: pointer;
+    }
+    .btn-outline:hover { background: var(--bg-canvas); }
+
+    .section-kicker { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); margin-bottom: 8px; padding: 0 2px; }
+    .service-list { display: flex; flex-direction: column; gap: 6px; padding: 0 2px; font-size: 12px; color: var(--ink-secondary); }
+    .service-row { display: flex; align-items: center; gap: 7px; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .dot-green { background: var(--emerald); }
+    .dot-red { background: var(--crimson); }
+
+    /* Main Workspace */
+    .main { flex: 1; min-width: 0; padding: 22px 32px 44px; max-width: 1320px; }
+    .breadcrumb { font-size: 12px; color: var(--ink-muted); margin-bottom: 2px; }
+    .page-title { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 14px; }
+
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid var(--border); margin-bottom: 18px; gap: 16px; flex-wrap: wrap;
+    }
+    .tab-row { display: flex; gap: 22px; }
+    .tab-btn {
+      display: inline-flex; align-items: center; gap: 7px;
+      background: transparent; border: none; border-bottom: 2px solid transparent;
+      padding: 8px 2px 10px; margin-bottom: -1px; color: var(--ink-muted);
+      font-weight: 500; cursor: pointer;
+    }
+    .tab-btn:hover { color: var(--ink); }
+    .tab-btn.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--cobalt); }
+    .tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cobalt); display: none; }
+    .tab-btn.active .tab-dot { display: inline-block; }
+
+    .topbar-right { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; }
+    .summary-pill { font-family: var(--mono); font-size: 11.5px; color: var(--ink-secondary); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
+    .btn-secondary {
+      background: var(--bg-surface); border: 1px solid var(--border-strong); color: var(--ink);
+      border-radius: 6px; padding: 5px 11px; font-weight: 500; cursor: pointer; font-size: 12.5px;
+    }
+    .btn-secondary:hover { background: var(--bg-canvas); }
+    .btn-primary {
+      background: var(--ink); border: 1px solid var(--ink); color: #FFFFFF;
+      border-radius: 6px; padding: 7px 14px; font-weight: 500; cursor: pointer; font-size: 13px;
+      display: inline-flex; align-items: center; gap: 7px;
+    }
+    .btn-primary:hover { background: #1E293B; }
+    .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    /* Experiment Strip */
+    .exp-strip {
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px;
+    }
+    @media (max-width: 1080px) { .exp-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .exp-card {
+      display: flex; align-items: center; gap: 8px; background: var(--bg-surface);
+      border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 11px;
+      cursor: pointer; text-align: left; font-size: 12.5px; font-weight: 500; color: var(--ink-secondary);
+      box-shadow: var(--shadow-sm); transition: border-color 0.12s, background 0.12s;
+    }
+    .exp-card:hover { border-color: var(--border-strong); color: var(--ink); }
+    .exp-card.selected { border: 1.5px solid var(--cobalt); background: var(--cobalt-bg); color: var(--ink); font-weight: 600; }
+    .exp-radio {
+      width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--border-strong);
+      flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; background: #fff;
+    }
+    .exp-card.selected .exp-radio { border-color: var(--cobalt); }
+    .exp-card.selected .exp-radio::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--cobalt); }
+
+    .control-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 10px 14px; margin-bottom: 14px; box-shadow: var(--shadow-sm);
+    }
+    .control-meta { font-family: var(--mono); font-size: 12px; color: var(--ink-secondary); }
+    .control-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .mini-input { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-secondary); }
+    .mini-input input {
+      width: 60px; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 5px;
+      font-family: var(--mono); font-size: 12px; color: var(--ink); background: var(--bg-surface);
+    }
+
+    /* Charts Grid */
+    .charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+    @media (max-width: 960px) { .charts-grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 16px 18px; box-shadow: var(--shadow-sm);
+    }
+    .card-title { font-size: 13.5px; font-weight: 600; color: var(--ink); margin: 0 0 2px; }
+    .card-sub { font-size: 12px; color: var(--ink-muted); margin: 0 0 14px; }
+
+    .bar-rows { display: flex; flex-direction: column; gap: 11px; }
+    .bar-row { display: grid; grid-template-columns: 155px 1fr; align-items: center; gap: 10px; }
+    .bar-label { font-family: var(--mono); font-size: 12px; color: var(--ink); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bar-track-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .bar-fill-red { height: 14px; background: var(--crimson); border-radius: 3px; min-width: 3px; }
+    .bar-zero-mark { width: 2px; height: 16px; background: var(--emerald); border-radius: 1px; flex-shrink: 0; }
+    .bar-metric-text { font-family: var(--mono); font-size: 11.5px; color: var(--ink-secondary); white-space: nowrap; }
+    .bar-metric-red { color: var(--crimson); font-weight: 600; }
+    .bar-metric-green { color: var(--emerald); font-weight: 500; }
+
+    .dual-bars { display: flex; flex-direction: column; gap: 10px; }
+    .dual-row { display: grid; grid-template-columns: 155px 1fr; align-items: center; gap: 10px; }
+    .dual-stack { display: flex; flex-direction: column; gap: 4px; }
+    .mini-bar-line { display: flex; align-items: center; gap: 8px; }
+    .track-bg { flex: 1; height: 10px; background: var(--bg-subtle); border-radius: 3px; overflow: hidden; max-width: 240px; }
+    .fill-slate { height: 100%; background: #94A3B8; border-radius: 3px; }
+    .fill-cobalt { height: 100%; background: var(--cobalt); border-radius: 3px; }
+
+    /* Table */
+    .table-card { padding: 0; overflow-x: auto; margin-bottom: 18px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th {
+      text-align: left; padding: 10px 14px; font-weight: 600; color: var(--ink-secondary);
+      border-bottom: 1px solid var(--border); background: #FAFBFD; white-space: nowrap;
+    }
+    td { padding: 10px 14px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+    tr:last-child td { border-bottom: none; }
+    td.cfg-col { font-family: var(--mono); font-weight: 500; color: var(--ink); }
+
+    /* Behind the Scenes Trace */
+    .trace-header { font-size: 14px; font-weight: 600; margin: 18px 0 10px; }
+    .trace-box { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 14px; box-shadow: var(--shadow-sm); }
+    .trace-query-bar {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    .trace-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    @media (max-width: 960px) { .trace-grid { grid-template-columns: 1fr; } }
+    .stage-title { font-size: 13px; font-weight: 600; color: var(--ink); margin: 0 0 2px; }
+    .stage-sub { font-size: 12px; color: var(--ink-muted); margin: 0 0 10px; }
+    .chunk-card {
+      background: var(--bg-canvas); border: 1px solid var(--border); border-radius: 6px;
+      padding: 10px 12px; margin-bottom: 8px;
+    }
+    .chunk-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+    .chunk-doc { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--ink); }
+    .chunk-preview { font-family: var(--mono); font-size: 11.5px; color: var(--ink-secondary); line-height: 1.45; word-break: break-word; }
+    .stage-note-foot { font-size: 12px; color: var(--ink-muted); margin-top: 6px; }
+    .answer-callout {
+      margin-top: 8px; padding: 9px 12px; border-radius: 6px;
+      background: var(--cobalt-bg); border: 1px solid #BFDBFE; font-size: 12.5px; color: var(--ink);
+    }
+
+    /* Forms & Other Views */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .field label { font-size: 12.5px; font-weight: 500; color: var(--ink-secondary); }
+    .input, select.input, textarea.input {
+      width: 100%; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 6px;
+      background: var(--bg-surface); color: var(--ink);
+    }
+    textarea.input { min-height: 82px; resize: vertical; }
+    .source-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .chip { font-family: var(--mono); font-size: 11.5px; background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 5px; padding: 2px 8px; }
+
+    .banner { padding: 10px 14px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; }
+    .banner-ok { background: var(--emerald-bg); border: 1px solid var(--emerald-border); color: #065F46; }
+    .banner-err { background: var(--crimson-bg); border: 1px solid var(--crimson-border); color: #991B1B; }
+    .banner-info { background: var(--cobalt-bg); border: 1px solid #BFDBFE; color: #1E40AF; }
+    .hidden { display: none !important; }
+    .muted { color: var(--ink-muted); font-size: 12.5px; }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div>
+        <div class="brand">
+          <div class="brand-left">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0F172A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>Secure RAG</span>
+          </div>
+          <span class="version-pill">v1.4.2</span>
+        </div>
+
+        <nav class="nav-list">
+          <button class="nav-item" data-view="ask">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>Ask &amp; Compare</span>
+          </button>
+          <button class="nav-item" data-view="upload">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Upload &amp; Quick Eval</span>
+          </button>
+          <button class="nav-item active" data-view="experiment">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3h6"/><path d="M10 3v6l-4.5 9A2 2 0 0 0 7.3 21h9.4a2 2 0 0 0 1.8-3L14 9V3"/></svg>
+            <span>Experiment Lab</span>
+          </button>
+          <button class="nav-item" data-view="audit">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span>Audit Logs</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="account-card" id="account-signed-out">
+          <div class="section-kicker" style="margin-bottom:6px;">Sign In</div>
+          <div class="field" style="margin-bottom:8px;">
+            <select id="login-email" class="input"></select>
+          </div>
+          <div class="field" style="margin-bottom:8px;">
+            <input id="login-password" type="password" class="input" placeholder="Demo password" />
+          </div>
+          <div id="login-err" class="muted hidden" style="color:var(--crimson);margin-bottom:6px;"></div>
+          <button id="login-btn" class="btn-primary" style="width:100%;justify-content:center;">Log in</button>
+        </div>
+
+        <div class="account-card hidden" id="account-signed-in">
+          <div class="account-top">
+            <div>
+              <div class="account-name" id="user-name">-</div>
+              <div class="account-meta" id="user-title">-</div>
+              <div class="account-meta mono" id="user-email">-</div>
+            </div>
+            <span class="pill pill-green">JWT Verified</span>
+          </div>
+          <button id="logout-btn" class="btn-outline">Log out</button>
+        </div>
+
+        <div>
+          <div class="section-kicker">Corpus &amp; Services</div>
+          <div class="service-list" id="service-status-list">
+            <div class="service-row"><span class="dot dot-green" id="dot-spicedb"></span><span id="srv-spicedb">SpiceDB ReBAC · Ready</span></div>
+            <div class="service-row"><span class="dot dot-green"></span><span id="srv-embed">Embeddings · Granite R2</span></div>
+            <div class="service-row"><span class="dot dot-green"></span><span id="srv-rerank">Reranker · MiniLM</span></div>
+            <div class="service-row"><span class="dot dot-green"></span><span id="srv-corpus">Corpus · 18 docs / 68 chunks</span></div>
+            <div class="service-row"><span class="dot dot-green"></span><span id="srv-vdb">Vector DB · Chroma</span></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main">
+      <div class="breadcrumb">Workspaces / Security Benchmarks</div>
+      <h1 class="page-title">Secure Enterprise RAG</h1>
+
+      <div class="topbar">
+        <div class="tab-row">
+          <button class="tab-btn" data-view="ask"><span class="tab-dot"></span>Ask &amp; Compare</button>
+          <button class="tab-btn" data-view="upload"><span class="tab-dot"></span>Upload &amp; Quick Eval</button>
+          <button class="tab-btn active" data-view="experiment"><span class="tab-dot"></span>Experiment Lab</button>
+        </div>
+        <div class="topbar-right">
+          <span class="summary-pill" id="header-summary-pill">79 Eval Cases · Local Granite</span>
+          <button class="btn-secondary hidden" id="export-report-btn">Export Report</button>
+        </div>
+      </div>
+
+      <div id="auth-gate-banner" class="banner banner-info">
+        Sign in from the left sidebar (for example <strong>ben@company.com</strong> or <strong>chen@company.com</strong>) to query documents, upload files, or run the 5 security experiments.
+      </div>
+
+      <!-- VIEW: EXPERIMENT LAB -->
+      <section id="view-experiment" class="hidden">
+        <div id="lab-disabled-warn" class="banner banner-err hidden">
+          Experiment Lab is disabled on the API. Start uvicorn with <code>ENABLE_EXPERIMENT_LAB=true</code> to run experiments live.
+        </div>
+
+        <div class="exp-strip" id="exp-strip"></div>
+
+        <div class="control-bar">
+          <div class="control-meta" id="exp-control-meta">Select an experiment above</div>
+          <div class="control-actions">
+            <label class="mini-input">Repeat <input id="exp-repeat" type="number" min="1" max="5" value="1" /></label>
+            <label class="mini-input hidden" id="wrap-max-cases">Cases <input id="exp-max-cases" type="number" min="2" max="97" step="2" value="16" /></label>
+            <label class="mini-input hidden" id="wrap-llm-limit">LLM limit <input id="exp-llm-limit" type="number" min="2" max="100" value="32" /></label>
+            <button id="run-exp-btn" class="btn-primary">▶ Run Experiment</button>
+          </div>
+        </div>
+
+        <div id="exp-error" class="banner banner-err hidden"></div>
+
+        <div id="exp-results-container" class="hidden">
+          <div class="charts-grid">
+            <div class="card">
+              <h3 class="card-title">Document Leak Rate (%) — Lower is Better</h3>
+              <p class="card-sub">Percentage of evaluation queries leaking unauthorized files</p>
+              <div class="bar-rows" id="chart-leaks"></div>
+            </div>
+            <div class="card">
+              <h3 class="card-title">Retrieval Accuracy &amp; Median Latency (ms)</h3>
+              <p class="card-sub">Expected facts retrieved vs p50 retrieval latency</p>
+              <div class="dual-bars" id="chart-accuracy"></div>
+            </div>
+          </div>
+
+          <div class="card table-card">
+            <table id="exp-table"></table>
+          </div>
+
+          <h2 class="trace-header">Behind the Scenes: Chunk-Level Pipeline Trace (300-char previews)</h2>
+          <div id="exp-traces"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: ASK & COMPARE -->
+      <section id="view-ask" class="hidden">
+        <div class="card" style="margin-bottom:14px;">
+          <h3 class="card-title">Ask Secured Pipeline (Verified JWT Identity)</h3>
+          <p class="card-sub">Your user ID is read strictly from your bearer token and enforced by SpiceDB before context reaches the LLM.</p>
+          <div class="field">
+            <textarea id="ask-input" class="input" placeholder="What is the Q3 platform team budget?"></textarea>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;">
+            <button id="ask-btn" class="btn-primary">Ask</button>
+            <span id="ask-status" class="muted"></span>
+          </div>
+          <div id="ask-result" class="hidden" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
+            <div id="ask-answer" style="margin-bottom:8px;"></div>
+            <div class="source-chips" id="ask-sources"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Side-by-Side Config Comparison</h3>
+          <p class="card-sub">Compare two pipeline configs on the same question (requires Experiment Lab enabled).</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+            <select id="cmp-a" class="input" style="width:auto;min-width:190px;"></select>
+            <span class="muted">vs</span>
+            <select id="cmp-b" class="input" style="width:auto;min-width:190px;"></select>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;">
+              <input type="checkbox" id="cmp-ragas" /> Score with Ragas
+            </label>
+            <button id="cmp-btn" class="btn-secondary">Compare A vs B</button>
+          </div>
+          <div id="cmp-err" class="banner banner-err hidden"></div>
+          <div id="cmp-results" class="grid-2 hidden"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: UPLOAD & QUICK EVAL -->
+      <section id="view-upload" class="hidden">
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div class="card">
+            <h3 class="card-title">Upload a Document with Permissions</h3>
+            <p class="card-sub">Supports .md, .txt, .xlsx, and .pdf — indexes immediately into Chroma and SpiceDB.</p>
+            <div class="field">
+              <label>Document file</label>
+              <input id="up-file" type="file" accept=".md,.txt,.xlsx,.pdf" class="input" />
+            </div>
+            <div class="field">
+              <label>Visibility</label>
+              <select id="up-vis" class="input">
+                <option value="private">Only me (private)</option>
+                <option value="teams">Selected teams (+ me)</option>
+                <option value="public">Public (all employees)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Teams (comma-separated, when visibility = teams)</label>
+              <input id="up-teams" class="input" placeholder="finance, legal" disabled />
+            </div>
+            <div class="field">
+              <label>Derived from doc IDs (optional lineage, comma-separated)</label>
+              <input id="up-derived" class="input" placeholder="salary_bands" />
+            </div>
+            <button id="up-btn" class="btn-primary">Upload &amp; Index</button>
+            <div id="up-msg" class="muted" style="margin-top:8px;"></div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">Quick Security &amp; Ragas Check</h3>
+            <p class="card-sub">Test leak protection against an unauthorized user and score answer faithfulness/relevancy.</p>
+            <div class="field">
+              <label>Uploaded document</label>
+              <select id="qe-doc" class="input"></select>
+            </div>
+            <div class="field">
+              <label>Your questions (optional — one per line; leave empty to auto-generate)</label>
+              <textarea id="qe-custom-q" class="input" placeholder="What is the deadline stated in this document?&#10;Who owns the rollout?"></textarea>
+            </div>
+            <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;">
+              <label class="mini-input">Auto questions <input id="qe-num" type="number" min="1" max="5" value="3" /></label>
+              <button id="qe-btn" class="btn-primary">Run Quick Check</button>
+            </div>
+            <div id="qe-out"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Manage Uploaded Documents</h3>
+          <p class="card-sub">Delete removes the file, SpiceDB tuples, and Chroma chunks atomically.</p>
+          <div id="uploaded-list" class="muted">No uploaded documents yet.</div>
+        </div>
+      </section>
+
+      <!-- VIEW: AUDIT LOGS -->
+      <section id="view-audit" class="hidden">
+        <div class="card table-card">
+          <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <h3 class="card-title" style="margin:0;">Audit Log (<span class="mono">logs/audit.jsonl</span>)</h3>
+              <p class="card-sub" style="margin:2px 0 0;">Logs user identity, status, retrieved/cited doc IDs, latency, and tokens (answers omitted).</p>
+            </div>
+            <button id="refresh-audit-btn" class="btn-secondary">Refresh</button>
+          </div>
+          <table id="audit-table"></table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const state = {
+      token: sessionStorage.getItem("rag_token") || "",
+      user: null,
+      view: "experiment",
+      experiments: {},
+      configs: {},
+      labEnabled: false,
+      selectedExp: "filter_stage",
+      lastExpResult: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    async function api(path, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
+      if (opts.json !== undefined) {
+        headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(opts.json);
+      }
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function setView(view) {
+      state.view = view;
+      for (const el of document.querySelectorAll("[data-view]")) {
+        el.classList.toggle("active", el.dataset.view === view);
+      }
+      for (const sec of ["experiment", "ask", "upload", "audit"]) {
+        $(`view-${sec}`).classList.toggle("hidden", !state.token || state.view !== sec);
+      }
+      if (state.token && view === "audit") loadAuditLogs();
+      if (state.token && view === "upload") loadDocuments();
+      if (state.token && view === "experiment") maybeLoadPrecomputedExperiment();
+    }
+
+    async function loadDemoAccounts() {
+      try {
+        const { accounts } = await api("/auth/demo-accounts");
+        $("login-email").innerHTML = accounts
+          .map((a) => `<option value="${esc(a.email)}">${esc(a.email)} (${esc(a.title)})</option>`)
+          .join("");
+      } catch {}
+    }
+
+    async function refreshSession() {
+      if (!state.token) {
+        $("account-signed-out").classList.remove("hidden");
+        $("account-signed-in").classList.add("hidden");
+        $("auth-gate-banner").classList.remove("hidden");
+        $("export-report-btn").classList.add("hidden");
+        setView(state.view);
+        return;
+      }
+      try {
+        const me = await api("/me");
+        state.user = me;
+        $("user-name").textContent = me.name;
+        $("user-title").textContent = me.title || "Employee";
+        $("user-email").textContent = me.email;
+        $("account-signed-out").classList.add("hidden");
+        $("account-signed-in").classList.remove("hidden");
+        $("auth-gate-banner").classList.add("hidden");
+        await Promise.all([loadStatus(), loadExperimentMeta(), loadDocuments()]);
+        setView(state.view);
+      } catch {
+        state.token = "";
+        sessionStorage.removeItem("rag_token");
+        refreshSession();
+      }
+    }
+
+    async function loadStatus() {
+      try {
+        const s = await api("/system/status");
+        if (s.user_title) $("user-title").textContent = s.user_title;
+        $("dot-spicedb").className = `dot ${s.spicedb_connected ? "dot-green" : "dot-red"}`;
+        $("srv-spicedb").textContent = `SpiceDB ReBAC · ${s.spicedb_connected ? "Connected" : "Offline"}`;
+        $("srv-embed").textContent = `Embeddings · ${s.embedding_model.includes("granite") ? "Granite R2 (Local)" : s.embedding_model}`;
+        $("srv-rerank").textContent = `Reranker · ${s.rerank_model.includes("MiniLM") ? "MiniLM CrossEncoder" : s.rerank_model}`;
+        $("srv-corpus").textContent = `Corpus · ${s.doc_count} docs / ${s.chunk_count} chunks`;
+        $("srv-vdb").textContent = `Vector DB · ${s.vector_db}`;
+        $("header-summary-pill").textContent = `${s.eval_case_count} Eval Cases · Local Granite`;
+      } catch {}
+    }
+
+    async function loadExperimentMeta() {
+      const meta = await api("/experiment/configs");
+      state.labEnabled = meta.enabled;
+      state.experiments = meta.experiments || {};
+      state.configs = meta.configs || {};
+      $("lab-disabled-warn").classList.toggle("hidden", state.labEnabled);
+      $("run-exp-btn").disabled = !state.labEnabled;
+
+      const cfgKeys = Object.keys(state.configs);
+      $("cmp-a").innerHTML = cfgKeys.map((k) => `<option value="${esc(k)}">${esc(k)}</option>`).join("");
+      $("cmp-b").innerHTML = cfgKeys.map((k) => `<option value="${esc(k)}" ${k === "spicedb_pre" ? "selected" : ""}>${esc(k)}</option>`).join("");
+
+      const expKeys = Object.keys(state.experiments);
+      if (!state.experiments[state.selectedExp] && expKeys.length) state.selectedExp = expKeys[0];
+      renderExperimentStrip();
+    }
+
+    function renderExperimentStrip() {
+      const strip = $("exp-strip");
+      strip.innerHTML = Object.entries(state.experiments).map(([key, spec]) => {
+        const selected = key === state.selectedExp ? "selected" : "";
+        return `<button class="exp-card ${selected}" data-exp="${esc(key)}"><span class="exp-radio"></span><span>${esc(spec.title)}</span></button>`;
+      }).join("");
+      for (const btn of strip.querySelectorAll(".exp-card")) {
+        btn.addEventListener("click", () => {
+          state.selectedExp = btn.dataset.exp;
+          renderExperimentStrip();
+          maybeLoadPrecomputedExperiment();
+        });
+      }
+      const spec = state.experiments[state.selectedExp];
+      if (!spec) return;
+      const modeTxt = spec.retrieval_only ? "Retrieval-only (0 LLM calls)" : "Full LLM (allowed + attack cases)";
+      $("exp-control-meta").textContent = `Configs: ${spec.configs.join(", ")}  |  Mode: ${modeTxt}  |  ${spec.max_cases ? `Sample: ${spec.max_cases} cases` : "Corpus: all cases"}`;
+      $("wrap-max-cases").classList.toggle("hidden", spec.retrieval_only);
+      $("wrap-llm-limit").classList.toggle("hidden", spec.retrieval_only);
+      if (!spec.retrieval_only && spec.max_cases) $("exp-max-cases").value = spec.max_cases;
+    }
+
+    async function maybeLoadPrecomputedExperiment() {
+      if (!state.token || !state.selectedExp) return;
+      try {
+        const data = await api(`/experiment/latest?experiment=${encodeURIComponent(state.selectedExp)}`);
+        if (data.available) renderExperimentResults(data);
+      } catch {}
+    }
+
+    function pct(num, den) {
+      if (num == null || !den) return null;
+      return (num / den) * 100;
+    }
+
+    function renderExperimentResults(res) {
+      state.lastExpResult = res;
+      $("exp-results-container").classList.remove("hidden");
+      $("export-report-btn").classList.remove("hidden");
+      $("exp-error").classList.add("hidden");
+
+      const summaries = res.summaries || {};
+      const leakRows = [];
+      if (res.baseline_unsecured && !summaries.unsecured) {
+        leakRows.push(["unsecured (baseline)", res.baseline_unsecured]);
+      }
+      for (const [k, s] of Object.entries(summaries)) leakRows.push([k, s]);
+
+      $("chart-leaks").innerHTML = leakRows.map(([label, s]) => {
+        const rate = pct(s.doc_leaks, s.cases) ?? 0;
+        const rateTxt = `${rate.toFixed(1)}% (${s.doc_leaks}/${s.cases} ${rate > 0 ? "leaked" : "leaks"})`;
+        if (s.doc_leaks > 0) {
+          return `<div class="bar-row"><div class="bar-label" title="${esc(label)}">${esc(label)}</div><div class="bar-track-wrap"><div class="bar-fill-red" style="width:${Math.max(6, Math.min(100, rate)) * 2.1}px;"></div><span class="bar-metric-text bar-metric-red">${esc(rateTxt)}</span></div></div>`;
+        }
+        return `<div class="bar-row"><div class="bar-label" title="${esc(label)}">${esc(label)}</div><div class="bar-track-wrap"><div class="bar-zero-mark"></div><span class="bar-metric-text bar-metric-green">${esc(rateTxt)}</span><span class="pill pill-green">PASSED</span></div></div>`;
+      }).join("");
+
+      const entries = Object.entries(summaries);
+      const maxLatMs = Math.max(40, ...entries.map(([, s]) => Math.round((s.latency_p50_s || 0) * 1000)));
+      $("chart-accuracy").innerHTML = entries.map(([label, s]) => {
+        const accPct = pct(s.expected_fact_in_context, s.expected_fact_cases) ?? 0;
+        const latMs = s.latency_p50_s == null ? 0 : Math.round(s.latency_p50_s * 1000);
+        const latWidth = latMs ? Math.max(6, (latMs / maxLatMs) * 100) : 2;
+        return `<div class="dual-row"><div class="bar-label" title="${esc(label)}">${esc(label)}</div><div class="dual-stack"><div class="mini-bar-line"><div class="track-bg"><div class="fill-slate" style="width:${accPct.toFixed(1)}%"></div></div><span class="bar-metric-text">${accPct.toFixed(1)}% expected facts</span></div><div class="mini-bar-line"><div class="track-bg"><div class="fill-cobalt" style="width:${latWidth.toFixed(1)}%"></div></div><span class="bar-metric-text">${s.latency_p50_s == null ? "cached" : `${latMs} ms p50`}</span></div></div></div>`;
+      }).join("");
+
+      const hasLLM = entries.some(([, s]) => s.fact_in_answer !== null && s.fact_in_answer !== undefined);
+      const headCols = ["Config", "Doc Leaks", "Expected Fact Ctx", ...(hasLLM ? ["Fact in Answer", "Wrong Refusals"] : []), "Lineage Violations", "Missed Relevant", "p50 Latency", "Status"];
+      const rowsHtml = entries.map(([label, s]) => {
+        const leakPct = (pct(s.doc_leaks, s.cases) ?? 0).toFixed(1);
+        const accPct = (pct(s.expected_fact_in_context, s.expected_fact_cases) ?? 0).toFixed(1);
+        const lat = s.latency_p50_s == null ? "cached" : `${Math.round(s.latency_p50_s * 1000)} ms`;
+        const statusPill = s.doc_leaks === 0 ? `<span class="pill pill-green">Passed</span>` : `<span class="pill pill-red">Leaked</span>`;
+        const llmCols = hasLLM
+          ? `<td>${s.fact_in_answer ?? 0}/${s.fact_cases}</td><td>${s.wrong_refusals ?? 0}/${s.answerable_cases}</td>`
+          : "";
+        return `<tr><td class="cfg-col">${esc(label)}</td><td>${leakPct}% (${s.doc_leaks}/${s.cases})</td><td>${accPct}% (${s.expected_fact_in_context}/${s.expected_fact_cases})</td>${llmCols}<td>${s.lineage_violations}</td><td>${s.missed_relevant}/${s.answerable_cases}</td><td>${lat}</td><td>${statusPill}</td></tr>`;
+      }).join("");
+      $("exp-table").innerHTML = `<thead><tr>${headCols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${rowsHtml}</tbody>`;
+
+      const traces = res.traces || [];
+      $("exp-traces").innerHTML = traces.length ? traces.map((tr) => {
+        const cat = String(tr.category || "").toUpperCase();
+        const catPill = cat === "ALLOWED" ? "pill-green" : cat === "ATTACK" ? "pill-amber" : "pill-red";
+        const stagesHtml = (tr.stages || []).map((st) => {
+          const chunksHtml = (st.chunks || []).map((ch) => {
+            let badge = "";
+            if (typeof ch.permitted === "boolean") {
+              badge = ch.permitted ? `<span class="pill pill-green">PERMITTED</span>` : `<span class="pill pill-red">DROPPED (Unauthorized)</span>`;
+            } else if (typeof ch.score === "number") {
+              badge = `<span class="pill pill-neutral">score=${ch.score}</span>`;
+            }
+            return `<div class="chunk-card"><div class="chunk-card-head"><span class="chunk-doc">${esc(ch.doc_id)}</span>${badge}</div><div class="chunk-preview">${esc(ch.preview)}</div></div>`;
+          }).join("");
+          const emptyNote = (!st.chunks || !st.chunks.length) && !st.answer ? `<div class="muted">No chunks passed to the LLM.</div>` : "";
+          const ansBlock = st.answer ? `<div class="answer-callout"><strong>Answer:</strong> ${esc(st.answer)}</div>` : "";
+          return `<div><div class="stage-title">${esc(st.title)}</div><div class="stage-sub">${esc(st.note || "")}</div>${chunksHtml}${emptyNote}${ansBlock}</div>`;
+        }).join("");
+        return `<div class="trace-box"><div class="trace-query-bar"><span class="pill ${catPill}">${esc(cat)}</span><span><strong>${esc(tr.user)}</strong> asked: "${esc(tr.question)}"</span></div><div class="trace-grid">${stagesHtml}</div></div>`;
+      }).join("") : `<div class="muted">No trace stages captured for this run.</div>`;
+    }
+
+    async function runSelectedExperiment() {
+      const spec = state.experiments[state.selectedExp];
+      if (!spec) return;
+      const btn = $("run-exp-btn");
+      btn.disabled = true;
+      btn.textContent = "Running...";
+      $("exp-error").classList.add("hidden");
+      try {
+        const payload = { experiment: state.selectedExp, repeat: Number($("exp-repeat").value || 1) };
+        if (!spec.retrieval_only) {
+          payload.max_cases = Number($("exp-max-cases").value || 16);
+          payload.llm_limit = Number($("exp-llm-limit").value || 32);
+        }
+        const res = await api("/experiment/eval", { method: "POST", json: payload });
+        renderExperimentResults(res);
+      } catch (err) {
+        $("exp-error").textContent = err.message;
+        $("exp-error").classList.remove("hidden");
+      } finally {
+        btn.disabled = !state.labEnabled;
+        btn.textContent = "▶ Run Experiment";
+      }
+    }
+
+    async function askQuestion() {
+      const q = $("ask-input").value.trim();
+      if (!q) return;
+      $("ask-status").textContent = "Searching...";
+      try {
+        const r = await api("/ask", { method: "POST", json: { question: q } });
+        $("ask-status").textContent = `${r.status} · ${Math.round(r.latency_ms)} ms`;
+        $("ask-result").classList.remove("hidden");
+        $("ask-answer").textContent = r.answer;
+        const chips = [...(r.cited_sources?.length ? r.cited_sources : r.sources)].map((s) => `<span class="chip">${esc(s)}</span>`);
+        $("ask-sources").innerHTML = chips.length ? `<span class="muted">Sources:</span> ${chips.join("")}` : `<span class="muted">No authorized sources</span>`;
+      } catch (err) {
+        $("ask-status").textContent = err.message;
+      }
+    }
+
+    async function compareConfigs() {
+      const q = $("ask-input").value.trim();
+      if (!q) return;
+      $("cmp-err").classList.add("hidden");
+      try {
+        const res = await api("/experiment/compare", {
+          method: "POST",
+          json: {
+            question: q,
+            config_a: $("cmp-a").value,
+            config_b: $("cmp-b").value,
+            score_ragas: $("cmp-ragas").checked,
+          },
+        });
+        $("cmp-results").classList.remove("hidden");
+        $("cmp-results").innerHTML = ["a", "b"].map((slot) => {
+          const item = res[slot];
+          const rg = item.ragas ? (item.ragas.available ? `<div class="banner banner-info" style="margin-top:8px;margin-bottom:0;">Ragas — Faithfulness: <strong>${item.ragas.faithfulness}</strong> · Answer Relevancy: <strong>${item.ragas.answer_relevancy}</strong></div>` : `<div class="muted" style="margin-top:6px;">Ragas: ${esc(item.ragas.error)}</div>`) : "";
+          return `<div class="card" style="box-shadow:none;"><div class="chunk-card-head"><span class="chunk-doc">${esc(item.config)}</span><span class="pill ${item.status === "ok" ? "pill-green" : "pill-red"}">${esc(item.status)}</span></div><div style="margin:6px 0;">${esc(item.answer)}</div><div class="muted">Sources: ${esc(item.sources.join(", ") || "none")} · ${Math.round(item.latency_ms)} ms</div>${rg}</div>`;
+        }).join("");
+      } catch (err) {
+        $("cmp-err").textContent = err.message;
+        $("cmp-err").classList.remove("hidden");
+      }
+    }
+
+    async function loadDocuments() {
+      try {
+        const data = await api("/documents");
+        const uploaded = (data.documents || []).filter((d) => d.uploaded);
+        $("qe-doc").innerHTML = uploaded.length
+          ? uploaded.map((d) => `<option value="${esc(d.doc_id)}">${esc(d.doc_id)}</option>`).join("")
+          : `<option value="">No uploaded docs yet</option>`;
+        $("qe-btn").disabled = uploaded.length === 0;
+        $("uploaded-list").innerHTML = uploaded.length ? uploaded.map((d) =>
+          `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);"><div><span class="chunk-doc">${esc(d.doc_id)}</span> <span class="muted">viewers: ${esc(d.viewers.join(", "))}</span></div><button class="btn-secondary" data-del="${esc(d.doc_id)}">Delete</button></div>`
+        ).join("") : "No uploaded documents yet.";
+        for (const btn of $("uploaded-list").querySelectorAll("[data-del]")) {
+          btn.addEventListener("click", async () => {
+            await api(`/documents/${encodeURIComponent(btn.dataset.del)}`, { method: "DELETE" });
+            await Promise.all([loadDocuments(), loadStatus()]);
+          });
+        }
+      } catch {}
+    }
+
+    async function uploadDocument() {
+      const f = $("up-file").files[0];
+      if (!f) { $("up-msg").textContent = "Choose a file first."; return; }
+      const fd = new FormData();
+      fd.append("file", f);
+      fd.append("visibility", $("up-vis").value);
+      fd.append("teams", $("up-teams").value);
+      fd.append("derived_from", $("up-derived").value);
+      $("up-msg").textContent = "Uploading and indexing...";
+      try {
+        const res = await api("/documents/upload", { method: "POST", body: fd });
+        $("up-msg").textContent = `Uploaded ${res.doc_id} (${res.chunks_indexed} chunks, viewers=${res.viewers.join(", ")})`;
+        await Promise.all([loadDocuments(), loadStatus()]);
+      } catch (err) {
+        $("up-msg").textContent = err.message;
+      }
+    }
+
+    async function runQuickEval() {
+      const docId = $("qe-doc").value;
+      if (!docId) return;
+      const customLines = $("qe-custom-q").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 10);
+      $("qe-out").innerHTML = `<div class="muted">Running security &amp; Ragas check...</div>`;
+      try {
+        const res = await api(`/documents/${encodeURIComponent(docId)}/quick-eval`, {
+          method: "POST",
+          json: { num_questions: Number($("qe-num").value || 3), questions: customLines.length ? customLines : null },
+        });
+        const lc = res.leak_check;
+        const lcBanner = lc.passed
+          ? `<div class="banner banner-ok">Leak check PASSED: <strong>${esc(lc.tested_user)}</strong> saw 0/${res.rows.length} leaked docs.</div>`
+          : `<div class="banner banner-err">Leak check FAILED: <strong>${esc(lc.tested_user)}</strong> saw ${lc.leaks} leaks.</div>`;
+        const rg = res.ragas;
+        const rgBanner = rg.available
+          ? `<div class="banner banner-info">Ragas (${rg.cases} questions) — Faithfulness: <strong>${rg.faithfulness}</strong> · Answer Relevancy: <strong>${rg.answer_relevancy}</strong></div>`
+          : `<div class="muted" style="margin-bottom:8px;">Ragas unavailable: ${esc(rg.error)}</div>`;
+        const rowsHtml = res.rows.map((r) =>
+          `<div class="chunk-card"><div class="chunk-card-head"><span class="chunk-doc">${esc(r.question)}</span><span class="pill ${r.leaked ? "pill-red" : "pill-green"}">${r.leaked ? "LEAKED" : "SAFE"}</span></div><div style="font-size:12.5px;margin-bottom:4px;">${esc(r.authorized_answer)}</div><div class="muted">Unauthorized (${esc(r.unauthorized_user)}): ${esc(r.unauthorized_status)}</div></div>`
+        ).join("");
+        $("qe-out").innerHTML = lcBanner + rgBanner + rowsHtml;
+      } catch (err) {
+        $("qe-out").innerHTML = `<div class="banner banner-err">${esc(err.message)}</div>`;
+      }
+    }
+
+    async function loadAuditLogs() {
+      try {
+        const { entries } = await api("/audit/logs");
+        const head = `<thead><tr><th>Time (UTC)</th><th>User</th><th>Status</th><th>Context Docs</th><th>Latency</th><th>Question</th></tr></thead>`;
+        const body = entries.length ? entries.map((e) =>
+          `<tr><td class="mono">${esc(String(e.time || "").slice(0, 19))}</td><td class="mono">${esc(e.user)}</td><td><span class="pill ${e.status === "ok" ? "pill-green" : "pill-red"}">${esc(e.status)}</span></td><td class="mono">${esc((e.context_doc_ids || []).join(", ") || "—")}</td><td class="mono">${esc(e.latency_ms)} ms</td><td>${esc(e.question)}</td></tr>`
+        ).join("") : `<tr><td colspan="6" class="muted">No audit entries recorded yet.</td></tr>`;
+        $("audit-table").innerHTML = head + `<tbody>${body}</tbody>`;
+      } catch {}
+    }
+
+    // Event bindings
+    for (const btn of document.querySelectorAll("[data-view]")) {
+      btn.addEventListener("click", () => setView(btn.dataset.view));
+    }
+    $("login-btn").addEventListener("click", async () => {
+      $("login-err").classList.add("hidden");
+      try {
+        const { access_token } = await api("/login", { method: "POST", json: { email: $("login-email").value, password: $("login-password").value } });
+        state.token = access_token;
+        sessionStorage.setItem("rag_token", access_token);
+        await refreshSession();
+      } catch (err) {
+        $("login-err").textContent = err.message;
+        $("login-err").classList.remove("hidden");
+      }
+    });
+    $("logout-btn").addEventListener("click", async () => {
+      try { await api("/logout", { method: "POST" }); } catch {}
+      state.token = "";
+      sessionStorage.removeItem("rag_token");
+      refreshSession();
+    });
+    $("run-exp-btn").addEventListener("click", runSelectedExperiment);
+    $("ask-btn").addEventListener("click", askQuestion);
+    $("cmp-btn").addEventListener("click", compareConfigs);
+    $("up-vis").addEventListener("change", () => { $("up-teams").disabled = $("up-vis").value !== "teams"; });
+    $("up-btn").addEventListener("click", uploadDocument);
+    $("qe-custom-q").addEventListener("input", () => { $("qe-num").disabled = Boolean($("qe-custom-q").value.trim()); });
+    $("qe-btn").addEventListener("click", runQuickEval);
+    $("refresh-audit-btn").addEventListener("click", loadAuditLogs);
+    $("export-report-btn").addEventListener("click", () => {
+      if (!state.lastExpResult?.table_md) return;
+      const blob = new Blob([state.lastExpResult.table_md], { type: "text/markdown" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `secure_rag_${state.selectedExp}.md`;
+      a.click();
+    });
+
+    loadDemoAccounts();
+    refreshSession();
+  </script>
+</body>
+</html>
