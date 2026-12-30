@@ -447,7 +447,7 @@
               <p class="card-sub" style="margin-bottom:0;" id="org-summary-line">Select an employee to trace their department memberships, allowed files, and inherited lineage locks.</p>
             </div>
             <label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:500;">
-              <input type="checkbox" id="org-lineage-toggle" /> Enforce Strict Lineage (`view_with_lineage`)
+              <input type="checkbox" id="org-lineage-toggle" /> Enforce Strict Lineage (<code>view_with_lineage</code>)
             </label>
           </div>
           <div class="user-pill-row" id="org-user-pills"></div>
@@ -672,7 +672,7 @@
       runCounter: 0,
       lastTraceIds: [],
       orgGraph: null,
-      selectedOrgUser: "chen",
+      selectedOrgUser: null,
     };
 
     const $ = (id) => document.getElementById(id);
@@ -700,9 +700,27 @@
       for (const sec of ["dashboard", "experiment", "ask", "upload", "audit"]) {
         $(`view-${sec}`).classList.toggle("hidden", !state.token || state.view !== sec);
       }
+      $("export-report-btn").classList.toggle("hidden", !state.token || view !== "experiment" || !state.lastExpResult);
       if (state.token && view === "dashboard") loadDashboard();
       if (state.token && view === "audit") loadAuditLogs();
       if (state.token && view === "upload") loadDocuments();
+    }
+
+    function resetUserPanels() {
+      $("ask-result").classList.add("hidden");
+      $("ask-answer").textContent = "";
+      $("ask-sources").innerHTML = "";
+      $("ask-status").textContent = "";
+      $("cmp-results").classList.add("hidden");
+      $("cmp-results").innerHTML = "";
+      $("cmp-err").classList.add("hidden");
+      $("cmp-status").textContent = "";
+      $("qe-out").innerHTML = "";
+      $("up-msg").textContent = "";
+      $("audit-table").innerHTML = "";
+      $("audit-updated-at").textContent = "";
+      state.selectedOrgUser = null;
+      if (typeof clearExperimentView === "function") clearExperimentView();
     }
 
     async function loadDemoAccounts() {
@@ -716,6 +734,8 @@
 
     async function refreshSession() {
       if (!state.token) {
+        state.user = null;
+        resetUserPanels();
         $("account-signed-out").classList.remove("hidden");
         $("account-signed-in").classList.add("hidden");
         $("auth-gate-banner").classList.remove("hidden");
@@ -726,6 +746,7 @@
       try {
         const me = await api("/me");
         state.user = me;
+        resetUserPanels();
         $("user-name").textContent = me.name;
         $("user-title").textContent = me.title || "Employee";
         $("user-email").textContent = me.email;
@@ -1110,7 +1131,7 @@
           api("/audit/logs?limit=50"),
         ]);
         state.orgGraph = graph;
-        if (!graph.users[state.selectedOrgUser]) {
+        if (!state.selectedOrgUser || !graph.users[state.selectedOrgUser]) {
           state.selectedOrgUser = state.user?.user_id || Object.keys(graph.users)[0];
         }
         const teamCount = Object.keys(graph.teams || {}).length;
@@ -1253,10 +1274,11 @@
     for (const btn of document.querySelectorAll("[data-view]")) {
       btn.addEventListener("click", () => setView(btn.dataset.view));
     }
-    $("login-btn").addEventListener("click", async () => {
+    async function submitLogin() {
       $("login-err").classList.add("hidden");
       try {
         const { access_token } = await api("/login", { method: "POST", json: { email: $("login-email").value, password: $("login-password").value } });
+        $("login-password").value = "";
         state.token = access_token;
         sessionStorage.setItem("rag_token", access_token);
         await refreshSession();
@@ -1264,10 +1286,18 @@
         $("login-err").textContent = err.message;
         $("login-err").classList.remove("hidden");
       }
+    }
+    $("login-btn").addEventListener("click", submitLogin);
+    $("login-password").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitLogin();
+      }
     });
     $("logout-btn").addEventListener("click", async () => {
       try { await api("/logout", { method: "POST" }); } catch {}
       state.token = "";
+      $("login-password").value = "";
       sessionStorage.removeItem("rag_token");
       refreshSession();
     });
