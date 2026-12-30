@@ -298,6 +298,8 @@ def test_swiss_editorial_web_ui_and_metadata_endpoints(isolated_env, monkeypatch
     assert "Secure Enterprise RAG" in home.text
     assert "Document Leak Rate" in home.text
     assert "Behind the Scenes: Chunk-Level Pipeline Trace" in home.text
+    assert "Company Employees, Departments" in home.text
+    assert "Sample Questions" in home.text
 
     # Demo accounts list is safe and non-secret.
     demo = client.get("/auth/demo-accounts")
@@ -306,9 +308,10 @@ def test_swiss_editorial_web_ui_and_metadata_endpoints(isolated_env, monkeypatch
     assert {"ben@company.com", "chen@company.com"} <= emails
     assert PASSWORD not in demo.text
 
-    # Protected UI endpoints require auth, then return live metadata and audit entries.
+    # Protected UI endpoints require auth, then return live metadata, org graph, and audit entries.
     assert client.get("/system/status").status_code == 401
     assert client.get("/audit/logs").status_code == 401
+    assert client.get("/org/graph").status_code == 401
 
     ben = _login(client, "ben")
     assert client.get("/me", headers=ben).json()["user_id"] == "ben"
@@ -317,10 +320,18 @@ def test_swiss_editorial_web_ui_and_metadata_endpoints(isolated_env, monkeypatch
     assert status_data["chunk_count"] >= 2
     assert status_data["spicedb_connected"] is True
 
+    org = client.get("/org/graph", headers=ben).json()
+    assert "finance" in org["teams"]
+    assert "finance" in org["users"]["ben"]["teams"]
+    assert "holiday_policy" in org["plain_access"]["ben"]
+
     client.post("/ask", headers=ben, json={"question": "How many holidays do we have?"})
-    audit_data = client.get("/audit/logs", headers=ben).json()
+    audit_resp = client.get("/audit/logs", headers=ben)
+    assert audit_resp.headers.get("cache-control") == "no-store"
+    audit_data = audit_resp.json()
     assert len(audit_data["entries"]) == 1
     assert audit_data["entries"][0]["user"] == "ben"
+    assert audit_data["entries"][0]["action"] == "ask"
 
     monkeypatch.setenv("ENABLE_EXPERIMENT_LAB", "true")
     assert client.get("/experiment/latest?experiment=filter_stage", headers=ben).json()["available"] is False
@@ -328,3 +339,8 @@ def test_swiss_editorial_web_ui_and_metadata_endpoints(isolated_env, monkeypatch
     latest = client.get("/experiment/latest?experiment=filter_stage", headers=ben).json()
     assert latest["available"] is True
     assert latest["traces"]
+
+    # Experiment eval also writes to the audit log so Refresh reflects new actions immediately.
+    after_exp_audit = client.get("/audit/logs", headers=ben).json()
+    assert after_exp_audit["total"] == 2
+    assert after_exp_audit["entries"][0]["action"] == "experiment_eval"

@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
@@ -176,11 +176,13 @@ def write_audit_record(
     result: dict,
     latency_ms: float,
     stage: str = CONFIG.filter_stage,
+    action: str = "ask",
 ) -> None:
     """One JSON line per request. Answers are NOT logged, because they may contain
     sensitive text."""
     record = {
         "time": datetime.now(timezone.utc).isoformat(),
+        "action": action,
         "user": identity.user_id,
         "question": question,
         "stage": stage,
@@ -330,11 +332,55 @@ def system_status(identity: auth.Identity = Depends(current_identity)) -> dict:
     }
 
 
+@app.get("/org/graph")
+def get_org_graph(_: auth.Identity = Depends(current_identity)) -> dict:
+    gt = spicedb_setup.load_ground_truth()
+    teams = gt.get("teams", {})
+    user_teams: Dict[str, List[str]] = {uid: [] for uid in gt.get("users", {})}
+    for team_name, members in teams.items():
+        for uid in members:
+            user_teams.setdefault(uid, []).append(team_name)
+    users = {
+        uid: {
+            "name": info.get("name", uid),
+            "email": info.get("email", ""),
+            "title": info.get("title", ""),
+            "teams": sorted(user_teams.get(uid, [])),
+        }
+        for uid, info in gt.get("users", {}).items()
+    }
+    plain = {u: sorted(docs) for u, docs in spicedb_setup.expected_access(gt, lineage=False).items()}
+    lineage = {u: sorted(docs) for u, docs in spicedb_setup.expected_access(gt, lineage=True).items()}
+    docs = [
+        {
+            "doc_id": d["doc_id"],
+            "file": d["file"],
+            "viewers": d.get("viewers", []),
+            "derived_from": d.get("derived_from", []),
+            "note": d.get("note", ""),
+        }
+        for d in gt.get("documents", [])
+    ]
+    return {
+        "teams": teams,
+        "users": users,
+        "documents": docs,
+        "plain_access": plain,
+        "lineage_access": lineage,
+    }
+
+
 @app.get("/audit/logs")
-def get_audit_logs(identity: auth.Identity = Depends(current_identity), limit: int = 40) -> dict:
+def get_audit_logs(
+    response: Response,
+    identity: auth.Identity = Depends(current_identity),
+    limit: int = 40,
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
     path = Path(os.getenv("AUDIT_LOG", "logs/audit.jsonl"))
+    scope = "all" if identity.user_id == "asha" else "self"
     if not path.exists():
-        return {"entries": []}
+        return {"entries": [], "total": 0, "scope": scope}
     entries = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
@@ -345,7 +391,8 @@ def get_audit_logs(identity: auth.Identity = Depends(current_identity), limit: i
             continue
         if identity.user_id == "asha" or row.get("user") == identity.user_id:
             entries.append(row)
-    return {"entries": list(reversed(entries[-max(1, min(limit, 200)):]))}
+    sliced = list(reversed(entries[-max(1, min(limit, 200)):]))
+    return {"entries": sliced, "total": len(entries), "scope": scope}
 
 
 @app.post("/ask")
@@ -482,6 +529,7 @@ async def upload_document(
     }
 
     with _upload_lock:
+        t0 = time.perf_counter()
         previous_uploads = spicedb_setup.load_uploads()
         dest.write_bytes(raw_bytes)
         updated = [u for u in previous_uploads if u["doc_id"] != doc_id] + [entry]
@@ -499,6 +547,14 @@ async def upload_document(
                 detail=f"Could not register document permissions or index it: {exc}",
             ) from exc
 
+    write_audit_record(
+        identity,
+        f"Uploaded {dest.name} (visibility={visibility})",
+        {"status": rp.STATUS_OK, "context_doc_ids": [doc_id], "cited_doc_ids": []},
+        (time.perf_counter() - t0) * 1000.0,
+        stage="upload",
+        action="upload",
+    )
     return {
         "doc_id": doc_id,
         "filename": dest.name,
@@ -531,6 +587,14 @@ def delete_document(doc_id: str, identity: auth.Identity = Depends(current_ident
         if filepath.exists():
             filepath.unlink()
         spicedb_setup.save_uploads([u for u in uploads if u["doc_id"] != doc_id])
+    write_audit_record(
+        identity,
+        f"Deleted uploaded document {doc_id}",
+        {"status": rp.STATUS_OK, "context_doc_ids": [doc_id], "cited_doc_ids": []},
+        0.0,
+        stage="delete",
+        action="delete",
+    )
     return {"deleted": doc_id}
 
 
@@ -597,6 +661,14 @@ def quick_eval_uploaded_doc(
         })
 
     ragas_scores = rag_eval.score_ragas_items(ragas_items)
+    write_audit_record(
+        identity,
+        f"Quick eval on {doc_id} ({len(questions)} questions)",
+        {"status": rp.STATUS_OK if leaks == 0 else "leak_detected", "context_doc_ids": [doc_id], "cited_doc_ids": []},
+        0.0,
+        stage="quick_eval",
+        action="quick_eval",
+    )
     return {
         "doc_id": doc_id,
         "questions": questions,
@@ -660,11 +732,23 @@ def compare_configs(body: CompareRequest, identity: auth.Identity = Depends(curr
             "token_usage": res.get("token_usage", {}),
             "ragas": ragas_score,
         }
+    write_audit_record(
+        identity,
+        f"Compare {cfg_a.label()} vs {cfg_b.label()}: {body.question}",
+        {
+            "status": out["b"]["status"],
+            "context_doc_ids": sorted(set(out["a"]["sources"]) | set(out["b"]["sources"])),
+            "cited_doc_ids": out["b"]["cited_sources"],
+        },
+        out["a"]["latency_ms"] + out["b"]["latency_ms"],
+        stage="compare",
+        action="compare",
+    )
     return {"asked_as": identity.email, "question": body.question, **out}
 
 
 @app.post("/experiment/eval")
-def run_batch_eval(body: BatchEvalRequest, _: auth.Identity = Depends(current_identity)) -> dict:
+def run_batch_eval(body: BatchEvalRequest, identity: auth.Identity = Depends(current_identity)) -> dict:
     require_experiment_lab()
     if body.experiment:
         if body.experiment not in rag_eval.EXPERIMENTS:
@@ -719,6 +803,14 @@ def run_batch_eval(body: BatchEvalRequest, _: auth.Identity = Depends(current_id
         raise HTTPException(status_code=429, detail=f"Stopped at quota/limit: {stop}")
 
     saved_path = rag_eval.save_results(results, retrieval_only)
+    write_audit_record(
+        identity,
+        f"Experiment {body.experiment or ','.join(c.label() for c in selected)}",
+        {"status": rp.STATUS_OK, "context_doc_ids": [c.label() for c in selected], "cited_doc_ids": []},
+        0.0,
+        stage="retrieval" if retrieval_only else "llm",
+        action="experiment_eval",
+    )
     baseline_unsecured = (
         results["unsecured"]["summary"] if "unsecured" in results else _latest_unsecured_baseline()
     )
