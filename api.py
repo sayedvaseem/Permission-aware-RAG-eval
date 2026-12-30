@@ -142,6 +142,8 @@ class BatchEvalRequest(BaseModel):
     retrieval_only: Optional[bool] = None
     llm_limit: Optional[int] = Field(default=32, ge=1, le=100)
     repeat: int = Field(default=1, ge=1, le=5)
+    trace_seed: int = Field(default=0, ge=0)
+    exclude_trace_ids: Optional[List[str]] = None
 
 
 # -----------------------------------------------------------------------------
@@ -624,6 +626,7 @@ def get_experiment_configs(_: auth.Identity = Depends(current_identity)) -> dict
     return {
         "enabled": experiment_lab_enabled(),
         "experiments": rag_eval.EXPERIMENTS,
+        "config_names": rag_eval.CONFIG_DISPLAY_NAMES,
         "configs": {label: asdict(cfg) for label, cfg in rag_eval.CONFIGS.items()},
     }
 
@@ -722,8 +725,15 @@ def run_batch_eval(body: BatchEvalRequest, _: auth.Identity = Depends(current_id
     return {
         "table_md": rag_eval.build_table(results),
         "summaries": {label: data["summary"] for label, data in results.items()},
+        "config_names": rag_eval.CONFIG_DISPLAY_NAMES,
         "baseline_unsecured": baseline_unsecured,
-        "traces": rag_eval.build_experiment_traces(body.experiment, results),
+        "traces": rag_eval.build_experiment_traces(
+            body.experiment,
+            results,
+            trace_seed=body.trace_seed,
+            exclude_ids=body.exclude_trace_ids,
+        ),
+        "executed_at": datetime.now(timezone.utc).isoformat(),
         "saved_path": str(saved_path),
     }
 
@@ -748,6 +758,7 @@ def get_latest_experiment(_: auth.Identity = Depends(current_identity), experime
                 "experiment": experiment,
                 "table_md": rag_eval.build_table(subset),
                 "summaries": {cfg: subset[cfg]["summary"] for cfg in subset},
+                "config_names": rag_eval.CONFIG_DISPLAY_NAMES,
                 "baseline_unsecured": baseline,
                 "traces": rag_eval.build_experiment_traces(experiment, subset),
                 "saved_path": str(f),

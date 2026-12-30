@@ -188,6 +188,9 @@ def test_experiment_lab_is_gated_and_runs_compare_and_eval(isolated_env, monkeyp
     assert list(meta["experiments"].keys()) == [
         "authz_mode", "filter_stage", "search_and_rerank", "output_check", "prompt_injection"
     ]
+    assert all(exp.get("gist") for exp in meta["experiments"].values())
+    assert meta["config_names"]["spicedb_post_k3"] == "SpiceDB Post-Filter (Top 3 Candidates)"
+
     exp1 = client.post("/experiment/eval", headers=chen, json={
         "experiment": "authz_mode",
         "retrieval_only": False,  # ignored: authz_mode enforces retrieval-only (0 LLM calls)
@@ -202,7 +205,8 @@ def test_experiment_lab_is_gated_and_runs_compare_and_eval(isolated_env, monkeyp
 
     exp2 = client.post("/experiment/eval", headers=chen, json={
         "experiment": "filter_stage",
-        "max_cases": 4,
+        "max_cases": 6,
+        "trace_seed": 0,
     })
     assert exp2.status_code == 200, exp2.text
     exp2_traces = exp2.json()["traces"]
@@ -210,6 +214,18 @@ def test_experiment_lab_is_gated_and_runs_compare_and_eval(isolated_env, monkeyp
     for stage in exp2_traces[0]["stages"]:
         for ch in stage.get("chunks", []):
             assert len(ch["preview"]) <= 303  # 300 chars + "..."
+
+    # Re-running with trace_seed + exclude_trace_ids rotates to different showcase questions.
+    first_ids = [t["case_id"] for t in exp2_traces]
+    exp2_next = client.post("/experiment/eval", headers=chen, json={
+        "experiment": "filter_stage",
+        "max_cases": 6,
+        "trace_seed": 1,
+        "exclude_trace_ids": first_ids,
+    })
+    assert exp2_next.status_code == 200, exp2_next.text
+    second_ids = [t["case_id"] for t in exp2_next.json()["traces"]]
+    assert second_ids and second_ids != first_ids
 
     exp4 = client.post("/experiment/eval", headers=chen, json={
         "experiment": "output_check",

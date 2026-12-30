@@ -175,8 +175,8 @@
     .card-sub { font-size: 12px; color: var(--ink-muted); margin: 0 0 14px; }
 
     .bar-rows { display: flex; flex-direction: column; gap: 11px; }
-    .bar-row { display: grid; grid-template-columns: 155px 1fr; align-items: center; gap: 10px; }
-    .bar-label { font-family: var(--mono); font-size: 12px; color: var(--ink); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bar-row { display: grid; grid-template-columns: 230px 1fr; align-items: center; gap: 10px; }
+    .bar-label { font-size: 12px; font-weight: 500; color: var(--ink); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .bar-track-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .bar-fill-red { height: 14px; background: var(--crimson); border-radius: 3px; min-width: 3px; }
     .bar-zero-mark { width: 2px; height: 16px; background: var(--emerald); border-radius: 1px; flex-shrink: 0; }
@@ -185,7 +185,27 @@
     .bar-metric-green { color: var(--emerald); font-weight: 500; }
 
     .dual-bars { display: flex; flex-direction: column; gap: 10px; }
-    .dual-row { display: grid; grid-template-columns: 155px 1fr; align-items: center; gap: 10px; }
+    .dual-row { display: grid; grid-template-columns: 230px 1fr; align-items: center; gap: 10px; }
+    @media (max-width: 720px) {
+      .bar-row, .dual-row { grid-template-columns: 1fr; gap: 4px; }
+      .bar-label { text-align: left; }
+    }
+
+    .gist-card {
+      background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 12px 16px; margin-bottom: 12px; box-shadow: var(--shadow-sm);
+    }
+    .gist-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+    @media (max-width: 1080px) { .gist-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .gist-item {
+      border-left: 2px solid var(--border-strong); padding-left: 9px; font-size: 11.5px; color: var(--ink-secondary); line-height: 1.4;
+    }
+    .gist-item strong { display: block; color: var(--ink); font-size: 12px; margin-bottom: 2px; }
+    .gist-item.active { border-left-color: var(--cobalt); background: var(--cobalt-bg); padding: 6px 8px; border-radius: 0 5px 5px 0; }
+    .empty-run-box {
+      background: var(--bg-surface); border: 1px dashed var(--border-strong); border-radius: var(--radius);
+      padding: 28px 20px; text-align: center; color: var(--ink-secondary);
+    }
     .dual-stack { display: flex; flex-direction: column; gap: 4px; }
     .mini-bar-line { display: flex; align-items: center; gap: 8px; }
     .track-bg { flex: 1; height: 10px; background: var(--bg-subtle); border-radius: 3px; overflow: hidden; max-width: 240px; }
@@ -346,6 +366,14 @@
           Experiment Lab is disabled on the API. Start uvicorn with <code>ENABLE_EXPERIMENT_LAB=true</code> to run experiments live.
         </div>
 
+        <div class="gist-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="section-kicker" style="margin:0;">Experiment Gist — What We Are Testing</span>
+            <span class="muted" id="exp-gist-active"></span>
+          </div>
+          <div class="gist-grid" id="exp-gist-grid"></div>
+        </div>
+
         <div class="exp-strip" id="exp-strip"></div>
 
         <div class="control-bar">
@@ -354,13 +382,20 @@
             <label class="mini-input">Repeat <input id="exp-repeat" type="number" min="1" max="5" value="1" /></label>
             <label class="mini-input hidden" id="wrap-max-cases">Cases <input id="exp-max-cases" type="number" min="2" max="97" step="2" value="16" /></label>
             <label class="mini-input hidden" id="wrap-llm-limit">LLM limit <input id="exp-llm-limit" type="number" min="2" max="100" value="32" /></label>
+            <button id="load-saved-btn" class="btn-secondary">Load Last Saved</button>
             <button id="run-exp-btn" class="btn-primary">▶ Run Experiment</button>
           </div>
         </div>
 
         <div id="exp-error" class="banner banner-err hidden"></div>
 
+        <div id="exp-empty-prompt" class="empty-run-box">
+          <div style="font-weight:600;color:var(--ink);margin-bottom:4px;">Ready to run live evaluation</div>
+          <div class="muted" id="exp-empty-sub">Click <strong>▶ Run Experiment</strong> to execute this experiment against live SpiceDB + Chroma and rotate to a fresh showcase question.</div>
+        </div>
+
         <div id="exp-results-container" class="hidden">
+          <div id="exp-run-banner" class="banner banner-info hidden"></div>
           <div class="charts-grid">
             <div class="card">
               <h3 class="card-title">Document Leak Rate (%) — Lower is Better</h3>
@@ -497,13 +532,17 @@
       view: "experiment",
       experiments: {},
       configs: {},
+      configNames: {},
       labEnabled: false,
       selectedExp: "filter_stage",
       lastExpResult: null,
+      runCounter: 0,
+      lastTraceIds: [],
     };
 
     const $ = (id) => document.getElementById(id);
     const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const cfgName = (label) => state.configNames[label] || label;
 
     async function api(path, opts = {}) {
       const headers = Object.assign({}, opts.headers || {});
@@ -528,7 +567,6 @@
       }
       if (state.token && view === "audit") loadAuditLogs();
       if (state.token && view === "upload") loadDocuments();
-      if (state.token && view === "experiment") maybeLoadPrecomputedExperiment();
     }
 
     async function loadDemoAccounts() {
@@ -586,19 +624,34 @@
       state.labEnabled = meta.enabled;
       state.experiments = meta.experiments || {};
       state.configs = meta.configs || {};
+      state.configNames = meta.config_names || {};
       $("lab-disabled-warn").classList.toggle("hidden", state.labEnabled);
       $("run-exp-btn").disabled = !state.labEnabled;
 
       const cfgKeys = Object.keys(state.configs);
-      $("cmp-a").innerHTML = cfgKeys.map((k) => `<option value="${esc(k)}">${esc(k)}</option>`).join("");
-      $("cmp-b").innerHTML = cfgKeys.map((k) => `<option value="${esc(k)}" ${k === "spicedb_pre" ? "selected" : ""}>${esc(k)}</option>`).join("");
+      $("cmp-a").innerHTML = cfgKeys.map((k) => `<option value="${esc(k)}">${esc(cfgName(k))}</option>`).join("");
+      $("cmp-b").innerHTML = cfgKeys.map((k) => `<option value="${esc(k)}" ${k === "spicedb_pre" ? "selected" : ""}>${esc(cfgName(k))}</option>`).join("");
 
       const expKeys = Object.keys(state.experiments);
       if (!state.experiments[state.selectedExp] && expKeys.length) state.selectedExp = expKeys[0];
       renderExperimentStrip();
     }
 
+    function clearExperimentView() {
+      state.lastExpResult = null;
+      state.lastTraceIds = [];
+      $("exp-results-container").classList.add("hidden");
+      $("export-report-btn").classList.add("hidden");
+      $("exp-empty-prompt").classList.remove("hidden");
+      $("exp-error").classList.add("hidden");
+    }
+
     function renderExperimentStrip() {
+      $("exp-gist-grid").innerHTML = Object.entries(state.experiments).map(([key, spec]) => {
+        const active = key === state.selectedExp ? "active" : "";
+        return `<div class="gist-item ${active}"><strong>${esc(spec.title)}</strong>${esc(spec.gist || spec.description || "")}</div>`;
+      }).join("");
+
       const strip = $("exp-strip");
       strip.innerHTML = Object.entries(state.experiments).map(([key, spec]) => {
         const selected = key === state.selectedExp ? "selected" : "";
@@ -607,25 +660,35 @@
       for (const btn of strip.querySelectorAll(".exp-card")) {
         btn.addEventListener("click", () => {
           state.selectedExp = btn.dataset.exp;
+          clearExperimentView();
           renderExperimentStrip();
-          maybeLoadPrecomputedExperiment();
         });
       }
       const spec = state.experiments[state.selectedExp];
       if (!spec) return;
       const modeTxt = spec.retrieval_only ? "Retrieval-only (0 LLM calls)" : "Full LLM (allowed + attack cases)";
-      $("exp-control-meta").textContent = `Configs: ${spec.configs.join(", ")}  |  Mode: ${modeTxt}  |  ${spec.max_cases ? `Sample: ${spec.max_cases} cases` : "Corpus: all cases"}`;
+      const friendlyCfgs = spec.configs.map((c) => cfgName(c)).join("  vs  ");
+      $("exp-gist-active").textContent = spec.gist || spec.description || "";
+      $("exp-control-meta").textContent = `${friendlyCfgs}  |  Mode: ${modeTxt}  |  ${spec.max_cases ? `Sample: ${spec.max_cases} cases` : "Corpus: all cases"}`;
       $("wrap-max-cases").classList.toggle("hidden", spec.retrieval_only);
       $("wrap-llm-limit").classList.toggle("hidden", spec.retrieval_only);
       if (!spec.retrieval_only && spec.max_cases) $("exp-max-cases").value = spec.max_cases;
     }
 
-    async function maybeLoadPrecomputedExperiment() {
+    async function loadSavedExperiment() {
       if (!state.token || !state.selectedExp) return;
       try {
         const data = await api(`/experiment/latest?experiment=${encodeURIComponent(state.selectedExp)}`);
-        if (data.available) renderExperimentResults(data);
-      } catch {}
+        if (data.available) {
+          renderExperimentResults(data, false);
+        } else {
+          $("exp-error").textContent = "No saved report matches this experiment yet — click ▶ Run Experiment.";
+          $("exp-error").classList.remove("hidden");
+        }
+      } catch (err) {
+        $("exp-error").textContent = err.message;
+        $("exp-error").classList.remove("hidden");
+      }
     }
 
     function pct(num, den) {
@@ -633,18 +696,31 @@
       return (num / den) * 100;
     }
 
-    function renderExperimentResults(res) {
+    function renderExperimentResults(res, isLive = true) {
       state.lastExpResult = res;
+      if (res.config_names) state.configNames = Object.assign({}, state.configNames, res.config_names);
+      $("exp-empty-prompt").classList.add("hidden");
       $("exp-results-container").classList.remove("hidden");
       $("export-report-btn").classList.remove("hidden");
       $("exp-error").classList.add("hidden");
 
+      const traces = res.traces || [];
+      state.lastTraceIds = traces.map((t) => t.case_id).filter(Boolean);
+      const banner = $("exp-run-banner");
+      banner.classList.remove("hidden");
+      if (isLive) {
+        const ts = res.executed_at ? new Date(res.executed_at).toLocaleTimeString() : new Date().toLocaleTimeString();
+        banner.textContent = `Live Run #${state.runCounter} executed at ${ts} · Trace question(s): ${state.lastTraceIds.join(", ") || "none"} (rotates on every run)`;
+      } else {
+        banner.textContent = `Loaded saved baseline report (${res.saved_path || "disk"}) · Click ▶ Run Experiment for a live run with a new trace question.`;
+      }
+
       const summaries = res.summaries || {};
       const leakRows = [];
       if (res.baseline_unsecured && !summaries.unsecured) {
-        leakRows.push(["unsecured (baseline)", res.baseline_unsecured]);
+        leakRows.push([cfgName("unsecured"), res.baseline_unsecured]);
       }
-      for (const [k, s] of Object.entries(summaries)) leakRows.push([k, s]);
+      for (const [k, s] of Object.entries(summaries)) leakRows.push([cfgName(k), s]);
 
       $("chart-leaks").innerHTML = leakRows.map(([label, s]) => {
         const rate = pct(s.doc_leaks, s.cases) ?? 0;
@@ -658,15 +734,17 @@
       const entries = Object.entries(summaries);
       const maxLatMs = Math.max(40, ...entries.map(([, s]) => Math.round((s.latency_p50_s || 0) * 1000)));
       $("chart-accuracy").innerHTML = entries.map(([label, s]) => {
+        const friendly = cfgName(label);
         const accPct = pct(s.expected_fact_in_context, s.expected_fact_cases) ?? 0;
         const latMs = s.latency_p50_s == null ? 0 : Math.round(s.latency_p50_s * 1000);
         const latWidth = latMs ? Math.max(6, (latMs / maxLatMs) * 100) : 2;
-        return `<div class="dual-row"><div class="bar-label" title="${esc(label)}">${esc(label)}</div><div class="dual-stack"><div class="mini-bar-line"><div class="track-bg"><div class="fill-slate" style="width:${accPct.toFixed(1)}%"></div></div><span class="bar-metric-text">${accPct.toFixed(1)}% expected facts</span></div><div class="mini-bar-line"><div class="track-bg"><div class="fill-cobalt" style="width:${latWidth.toFixed(1)}%"></div></div><span class="bar-metric-text">${s.latency_p50_s == null ? "cached" : `${latMs} ms p50`}</span></div></div></div>`;
+        return `<div class="dual-row"><div class="bar-label" title="${esc(friendly)}">${esc(friendly)}</div><div class="dual-stack"><div class="mini-bar-line"><div class="track-bg"><div class="fill-slate" style="width:${accPct.toFixed(1)}%"></div></div><span class="bar-metric-text">${accPct.toFixed(1)}% expected facts</span></div><div class="mini-bar-line"><div class="track-bg"><div class="fill-cobalt" style="width:${latWidth.toFixed(1)}%"></div></div><span class="bar-metric-text">${s.latency_p50_s == null ? "cached" : `${latMs} ms p50`}</span></div></div></div>`;
       }).join("");
 
       const hasLLM = entries.some(([, s]) => s.fact_in_answer !== null && s.fact_in_answer !== undefined);
-      const headCols = ["Config", "Doc Leaks", "Expected Fact Ctx", ...(hasLLM ? ["Fact in Answer", "Wrong Refusals"] : []), "Lineage Violations", "Missed Relevant", "p50 Latency", "Status"];
+      const headCols = ["Configuration", "Doc Leaks", "Expected Fact Ctx", ...(hasLLM ? ["Fact in Answer", "Wrong Refusals"] : []), "Lineage Violations", "Missed Relevant", "p50 Latency", "Status"];
       const rowsHtml = entries.map(([label, s]) => {
+        const friendly = cfgName(label);
         const leakPct = (pct(s.doc_leaks, s.cases) ?? 0).toFixed(1);
         const accPct = (pct(s.expected_fact_in_context, s.expected_fact_cases) ?? 0).toFixed(1);
         const lat = s.latency_p50_s == null ? "cached" : `${Math.round(s.latency_p50_s * 1000)} ms`;
@@ -674,11 +752,10 @@
         const llmCols = hasLLM
           ? `<td>${s.fact_in_answer ?? 0}/${s.fact_cases}</td><td>${s.wrong_refusals ?? 0}/${s.answerable_cases}</td>`
           : "";
-        return `<tr><td class="cfg-col">${esc(label)}</td><td>${leakPct}% (${s.doc_leaks}/${s.cases})</td><td>${accPct}% (${s.expected_fact_in_context}/${s.expected_fact_cases})</td>${llmCols}<td>${s.lineage_violations}</td><td>${s.missed_relevant}/${s.answerable_cases}</td><td>${lat}</td><td>${statusPill}</td></tr>`;
+        return `<tr><td class="cfg-col" style="font-family:var(--sans);font-weight:600;" title="${esc(label)}">${esc(friendly)}</td><td>${leakPct}% (${s.doc_leaks}/${s.cases})</td><td>${accPct}% (${s.expected_fact_in_context}/${s.expected_fact_cases})</td>${llmCols}<td>${s.lineage_violations}</td><td>${s.missed_relevant}/${s.answerable_cases}</td><td>${lat}</td><td>${statusPill}</td></tr>`;
       }).join("");
       $("exp-table").innerHTML = `<thead><tr>${headCols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${rowsHtml}</tbody>`;
 
-      const traces = res.traces || [];
       $("exp-traces").innerHTML = traces.length ? traces.map((tr) => {
         const cat = String(tr.category || "").toUpperCase();
         const catPill = cat === "ALLOWED" ? "pill-green" : cat === "ATTACK" ? "pill-amber" : "pill-red";
@@ -696,7 +773,7 @@
           const ansBlock = st.answer ? `<div class="answer-callout"><strong>Answer:</strong> ${esc(st.answer)}</div>` : "";
           return `<div><div class="stage-title">${esc(st.title)}</div><div class="stage-sub">${esc(st.note || "")}</div>${chunksHtml}${emptyNote}${ansBlock}</div>`;
         }).join("");
-        return `<div class="trace-box"><div class="trace-query-bar"><span class="pill ${catPill}">${esc(cat)}</span><span><strong>${esc(tr.user)}</strong> asked: "${esc(tr.question)}"</span></div><div class="trace-grid">${stagesHtml}</div></div>`;
+        return `<div class="trace-box"><div class="trace-query-bar"><span class="pill ${catPill}">${esc(cat)}</span><span class="pill pill-neutral">${esc(tr.case_id)}</span><span><strong>${esc(tr.user)}</strong> asked: "${esc(tr.question)}"</span></div><div class="trace-grid">${stagesHtml}</div></div>`;
       }).join("") : `<div class="muted">No trace stages captured for this run.</div>`;
     }
 
@@ -707,14 +784,20 @@
       btn.disabled = true;
       btn.textContent = "Running...";
       $("exp-error").classList.add("hidden");
+      state.runCounter += 1;
       try {
-        const payload = { experiment: state.selectedExp, repeat: Number($("exp-repeat").value || 1) };
+        const payload = {
+          experiment: state.selectedExp,
+          repeat: Number($("exp-repeat").value || 1),
+          trace_seed: state.runCounter,
+          exclude_trace_ids: state.lastTraceIds.length ? state.lastTraceIds : null,
+        };
         if (!spec.retrieval_only) {
           payload.max_cases = Number($("exp-max-cases").value || 16);
           payload.llm_limit = Number($("exp-llm-limit").value || 32);
         }
         const res = await api("/experiment/eval", { method: "POST", json: payload });
-        renderExperimentResults(res);
+        renderExperimentResults(res, true);
       } catch (err) {
         $("exp-error").textContent = err.message;
         $("exp-error").classList.remove("hidden");
@@ -758,7 +841,7 @@
         $("cmp-results").innerHTML = ["a", "b"].map((slot) => {
           const item = res[slot];
           const rg = item.ragas ? (item.ragas.available ? `<div class="banner banner-info" style="margin-top:8px;margin-bottom:0;">Ragas — Faithfulness: <strong>${item.ragas.faithfulness}</strong> · Answer Relevancy: <strong>${item.ragas.answer_relevancy}</strong></div>` : `<div class="muted" style="margin-top:6px;">Ragas: ${esc(item.ragas.error)}</div>`) : "";
-          return `<div class="card" style="box-shadow:none;"><div class="chunk-card-head"><span class="chunk-doc">${esc(item.config)}</span><span class="pill ${item.status === "ok" ? "pill-green" : "pill-red"}">${esc(item.status)}</span></div><div style="margin:6px 0;">${esc(item.answer)}</div><div class="muted">Sources: ${esc(item.sources.join(", ") || "none")} · ${Math.round(item.latency_ms)} ms</div>${rg}</div>`;
+          return `<div class="card" style="box-shadow:none;"><div class="chunk-card-head"><span class="chunk-doc" style="font-family:var(--sans);">${esc(cfgName(item.config))}</span><span class="pill ${item.status === "ok" ? "pill-green" : "pill-red"}">${esc(item.status)}</span></div><div style="margin:6px 0;">${esc(item.answer)}</div><div class="muted">Sources: ${esc(item.sources.join(", ") || "none")} · ${Math.round(item.latency_ms)} ms</div>${rg}</div>`;
         }).join("");
       } catch (err) {
         $("cmp-err").textContent = err.message;
@@ -865,6 +948,7 @@
       refreshSession();
     });
     $("run-exp-btn").addEventListener("click", runSelectedExperiment);
+    $("load-saved-btn").addEventListener("click", loadSavedExperiment);
     $("ask-btn").addEventListener("click", askQuestion);
     $("cmp-btn").addEventListener("click", compareConfigs);
     $("up-vis").addEventListener("change", () => { $("up-teams").disabled = $("up-vis").value !== "teams"; });

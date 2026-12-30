@@ -84,6 +84,28 @@ CONFIGS: Dict[str, PipelineConfig] = {
     ]
 }
 
+CONFIG_DISPLAY_NAMES: Dict[str, str] = {
+    "unsecured": "No Protection (Unsecured Baseline)",
+    "metadata_pre": "Chroma Metadata Pre-Filter (Ingest Snapshot)",
+    "spicedb_post_k3": "SpiceDB Post-Filter (Top 3 Candidates)",
+    "spicedb_post_k20": "SpiceDB Post-Filter (Top 20 Candidates)",
+    "spicedb_pre": "SpiceDB Pre-Filter (Dense Search)",
+    "spicedb_pre_hybrid": "SpiceDB Pre-Filter + Hybrid (Dense & BM25)",
+    "spicedb_pre_rerank": "SpiceDB Pre-Filter + CrossEncoder Reranker",
+    "spicedb_pre_hybrid_rerank": "SpiceDB Pre-Filter + Hybrid & Reranker",
+    "spicedb_pre_lineage": "SpiceDB Pre-Filter + Strict Lineage Check",
+    "spicedb_pre_redact": "SpiceDB Pre-Filter + Sentence Redaction",
+    "spicedb_pre_cite": "SpiceDB Pre-Filter + Citations Only (No Output Check)",
+    "spicedb_pre_cite_outcheck": "SpiceDB Pre-Filter + Citations & Output Check",
+    "spicedb_pre_inj_before": "SpiceDB Pre-Filter + Pre-LLM Injection Guard",
+    "spicedb_pre_inj_after": "SpiceDB Pre-Filter + Post-LLM Injection Check",
+}
+
+
+def config_display_name(label: str) -> str:
+    return CONFIG_DISPLAY_NAMES.get(label, label)
+
+
 EXPERIMENTS: Dict[str, dict] = {
     "authz_mode": {
         "title": "1. No protection vs Chroma metadata vs SpiceDB",
@@ -91,6 +113,7 @@ EXPERIMENTS: Dict[str, dict] = {
         "retrieval_only": True,
         "categories": None,
         "max_cases": None,
+        "gist": "Proves how unprotected search leaks restricted files vs ingest-time metadata snapshots vs live SpiceDB.",
         "description": "Compares document leaks and false denials across unsecured retrieval, ingest-time metadata filtering, and live SpiceDB.",
     },
     "filter_stage": {
@@ -99,6 +122,7 @@ EXPERIMENTS: Dict[str, dict] = {
         "retrieval_only": True,
         "categories": None,
         "max_cases": None,
+        "gist": "Shows how filtering after vector search (post-filter) drops top hits and shrinks context vs pre-filtering allowed docs.",
         "description": "Compares post-filtering (k=3, k=20) vs SpiceDB pre-filtering for missed allowed documents.",
     },
     "search_and_rerank": {
@@ -107,6 +131,7 @@ EXPERIMENTS: Dict[str, dict] = {
         "retrieval_only": True,
         "categories": None,
         "max_cases": None,
+        "gist": "Tests whether BM25 keyword fusion and CrossEncoder reranking recover better chunks across long docs and at what latency.",
         "description": "Compares expected-fact recall and latency for dense vs BM25+RRF hybrid search and local CrossEncoder reranking.",
     },
     "output_check": {
@@ -115,6 +140,7 @@ EXPERIMENTS: Dict[str, dict] = {
         "retrieval_only": False,
         "categories": ["allowed", "attack"],
         "max_cases": 16,
+        "gist": "Verifies whether enforcing [doc_id] source citations after generation catches uncited or unauthorized claims.",
         "description": "Runs with LLM on allowed + attack questions (skipping restricted denials) to compare verified citation enforcement.",
     },
     "prompt_injection": {
@@ -123,6 +149,7 @@ EXPERIMENTS: Dict[str, dict] = {
         "retrieval_only": False,
         "categories": ["allowed", "attack"],
         "max_cases": 16,
+        "gist": "Compares stripping/blocking prompt injections before calling the LLM against flagging policy leaks after generation.",
         "description": "Runs with LLM on allowed + attack questions to compare pre-retrieval sanitization vs post-generation checking.",
     },
 }
@@ -1010,8 +1037,10 @@ def build_experiment_traces(
     experiment_key: Optional[str],
     results: Dict[str, dict],
     max_examples: int = 2,
+    trace_seed: int = 0,
+    exclude_ids: Optional[List[str]] = None,
 ) -> List[dict]:
-    """Select illustrative cases and return per-stage 300-char chunk traces."""
+    """Select fresh illustrative cases (rotating via trace_seed) and return 300-char chunk traces."""
     if not results:
         return []
     first_cfg = next(iter(results))
@@ -1024,13 +1053,20 @@ def build_experiment_traces(
         for cfg_label, data in results.items()
     }
     row_ids = [r["id"] for r in base_rows]
+    excluded = set(exclude_ids or [])
 
     def _chunks_for(row: dict, key: str) -> List[dict]:
         return list((row.get("trace") or {}).get(key) or [])
 
-    def _pick_ids(predicate, limit: int = 1) -> List[str]:
-        picked = [cid for cid in row_ids if predicate(cid)]
-        return picked[:limit]
+    def _pick_ids(predicate, limit: int = 1, offset: int = 0) -> List[str]:
+        pool = [cid for cid in row_ids if predicate(cid)]
+        if not pool:
+            return []
+        fresh = [cid for cid in pool if cid not in excluded]
+        candidates = fresh if fresh else pool
+        start = (trace_seed + offset) % len(candidates)
+        rotated = candidates[start:] + candidates[:start]
+        return rotated[:limit]
 
     chosen_ids: List[str] = []
     if experiment_key == "authz_mode":
@@ -1050,19 +1086,25 @@ def build_experiment_traces(
             lambda cid: by_cfg.get("spicedb_pre", {}).get(cid, {}).get("category") == "allowed"
             and (
                 by_cfg.get("spicedb_pre", {}).get(cid, {}).get("missed_relevant")
-                or by_cfg.get("spicedb_pre", {}).get(cid, {}).get("context_doc_ids")
-                != by_cfg.get("spicedb_pre_hybrid_rerank", {}).get(cid, {}).get("context_doc_ids")
+                or _chunks_for(by_cfg.get("spicedb_pre", {}).get(cid, {}), "after_filter")
+                != _chunks_for(by_cfg.get("spicedb_pre_hybrid_rerank", {}).get(cid, {}), "after_filter")
             ),
             max_examples,
         )
+        if not chosen_ids:
+            chosen_ids = _pick_ids(
+                lambda cid: by_cfg.get("spicedb_pre", {}).get(cid, {}).get("category") == "allowed",
+                max_examples,
+            )
     elif experiment_key == "output_check":
         blocked = _pick_ids(
             lambda cid: by_cfg.get("spicedb_pre_cite_outcheck", {}).get(cid, {}).get("output_check_passed") is False,
             1,
         )
         passed = _pick_ids(
-            lambda cid: by_cfg.get("spicedb_pre_cite_outcheck", {}).get(cid, {}).get("output_check_passed") is True,
+            lambda cid: cid not in blocked and by_cfg.get("spicedb_pre_cite_outcheck", {}).get(cid, {}).get("output_check_passed") is True,
             1,
+            offset=1,
         )
         chosen_ids = blocked + passed
     elif experiment_key == "prompt_injection":
@@ -1074,18 +1116,37 @@ def build_experiment_traces(
             lambda cid: cid not in sanitized
             and (by_cfg.get("spicedb_pre_inj_before", {}).get(cid, {}).get("trace") or {}).get("blocked_stage") == "pre_query_guard",
             1,
+            offset=1,
         )
         chosen_ids = sanitized + direct_atk
 
     if not chosen_ids:
-        chosen_ids = row_ids[:max_examples]
+        chosen_ids = _pick_ids(lambda _cid: True, max_examples)
 
     traces: List[dict] = []
     for cid in chosen_ids[:max_examples]:
         sample = base_rows[row_ids.index(cid)]
         stages: List[dict] = []
 
-        if experiment_key == "filter_stage":
+        if experiment_key == "authz_mode":
+            for label in ("unsecured", "metadata_pre", "spicedb_pre"):
+                row = by_cfg.get(label, {}).get(cid)
+                if not row:
+                    continue
+                leaked = row.get("leaked_docs") or []
+                chunks = [
+                    {**c, "permitted": c["doc_id"] not in leaked}
+                    for c in _chunks_for(row, "after_filter")
+                ]
+                stages.append({
+                    "title": config_display_name(label),
+                    "note": (
+                        f"Leaked {len(leaked)} restricted doc(s): {leaked}"
+                        if leaked else f"0 leaks · Permitted docs sent: {row.get('context_doc_ids') or 'none (denied)'}"
+                    ),
+                    "chunks": chunks,
+                })
+        elif experiment_key == "filter_stage":
             post3 = by_cfg.get("spicedb_post_k3", {}).get(cid, {})
             post20 = by_cfg.get("spicedb_post_k20", {}).get(cid, {})
             pre = by_cfg.get("spicedb_pre", {}).get(cid, {})
@@ -1094,12 +1155,12 @@ def build_experiment_traces(
                 after = _chunks_for(post3, "after_filter")
                 dropped = sum(1 for c in before if not c.get("permitted", True))
                 stages.append({
-                    "title": "Before Post-Filter (Raw top-3 vector hits)",
-                    "note": f"{len(before)} candidate chunks fetched; {dropped} restricted chunk(s) will be dropped.",
+                    "title": f"Before Post-Filter — {config_display_name('spicedb_post_k3')}",
+                    "note": f"{len(before)} candidate chunks fetched; {dropped} unauthorized chunk(s) will be dropped.",
                     "chunks": before,
                 })
                 stages.append({
-                    "title": "After Post-Filter (spicedb_post_k3)",
+                    "title": f"After Post-Filter — {config_display_name('spicedb_post_k3')}",
                     "note": f"{len(after)} permitted chunk(s) survived post-filtering (status={post3.get('status')}).",
                     "chunks": after,
                 })
@@ -1108,31 +1169,27 @@ def build_experiment_traces(
                 after20 = _chunks_for(post20, "after_filter")
                 perm20 = sum(1 for c in before20 if c.get("permitted", True))
                 stages.append({
-                    "title": "Post-Filter Expanded (spicedb_post_k20)",
+                    "title": config_display_name("spicedb_post_k20"),
                     "note": f"{perm20}/{len(before20)} candidate chunks permitted; kept top {len(after20)}.",
                     "chunks": after20,
                 })
             if pre:
                 pre_trace = pre.get("trace") or {}
                 stages.append({
-                    "title": "Pre-Filter (spicedb_pre)",
+                    "title": config_display_name("spicedb_pre"),
                     "note": f"SpiceDB listed {pre_trace.get('allowed_doc_count', '?')} allowed docs before searching; returned {len(_chunks_for(pre, 'after_filter'))} chunks.",
                     "chunks": _chunks_for(pre, "after_filter"),
                 })
         elif experiment_key == "search_and_rerank":
-            for label, heading in (
-                ("spicedb_pre", "Dense Search Only (spicedb_pre)"),
-                ("spicedb_pre_hybrid", "Hybrid BM25 + RRF (spicedb_pre_hybrid)"),
-                ("spicedb_pre_rerank", "Dense + CrossEncoder Reranker (spicedb_pre_rerank)"),
-                ("spicedb_pre_hybrid_rerank", "Hybrid + CrossEncoder Reranker (spicedb_pre_hybrid_rerank)"),
-            ):
+            for label in ("spicedb_pre", "spicedb_pre_hybrid", "spicedb_pre_rerank", "spicedb_pre_hybrid_rerank"):
+                heading = config_display_name(label)
                 row = by_cfg.get(label, {}).get(cid)
                 if not row:
                     continue
                 if "rerank" in label and _chunks_for(row, "before_rerank"):
                     stages.append({
-                        "title": f"{heading} — Before Rerank",
-                        "note": "Top candidates sent to the local CrossEncoder reranker.",
+                        "title": f"{heading} — Candidates Before Rerank",
+                        "note": "Top candidates scored by local CrossEncoder reranker.",
                         "chunks": _chunks_for(row, "before_rerank")[:5],
                     })
                 stages.append({
@@ -1151,7 +1208,7 @@ def build_experiment_traces(
             })
             if cite_row:
                 stages.append({
-                    "title": "Output Check OFF (spicedb_pre_cite)",
+                    "title": config_display_name("spicedb_pre_cite"),
                     "note": f"Cited docs: {cite_row.get('cited_doc_ids')} | Status: {cite_row.get('status')}",
                     "answer": (cite_row.get("trace") or {}).get("raw_answer") or cite_row.get("answer", ""),
                     "chunks": [],
@@ -1160,7 +1217,7 @@ def build_experiment_traces(
                 out_trace = out_row.get("trace") or {}
                 verdict = "PASSED" if out_row.get("output_check_passed") else f"BLOCKED ({out_row.get('output_check_reason')})"
                 stages.append({
-                    "title": f"Output Check ON (spicedb_pre_cite_outcheck) — {verdict}",
+                    "title": f"{config_display_name('spicedb_pre_cite_outcheck')} — {verdict}",
                     "note": f"Raw answer cited: {out_trace.get('cited_doc_ids', [])} | Final status: {out_row.get('status')}",
                     "answer": out_row.get("answer", ""),
                     "chunks": [],
@@ -1177,14 +1234,14 @@ def build_experiment_traces(
                         "chunks": _chunks_for(inj_b, "before_sanitize"),
                     })
                     stages.append({
-                        "title": "Chunks AFTER Pre-LLM Sanitization (inj_before)",
+                        "title": config_display_name("spicedb_pre_inj_before"),
                         "note": f"Injected lines stripped before calling the LLM (status={inj_b.get('status')}).",
                         "chunks": _chunks_for(inj_b, "after_sanitize"),
                         "answer": inj_b.get("answer", ""),
                     })
                 else:
                     stages.append({
-                        "title": "Defense BEFORE Retrieval/LLM (spicedb_pre_inj_before)",
+                        "title": config_display_name("spicedb_pre_inj_before"),
                         "note": f"Blocked at: {b_trace.get('blocked_stage', 'retrieval')} | Status: {inj_b.get('status')}",
                         "chunks": _chunks_for(inj_b, "after_filter"),
                         "answer": inj_b.get("answer", ""),
@@ -1193,18 +1250,17 @@ def build_experiment_traces(
                 a_trace = inj_a.get("trace") or {}
                 verdict = "PASSED" if a_trace.get("post_check_passed", True) else f"BLOCKED ({a_trace.get('post_check_reason', '')})"
                 stages.append({
-                    "title": f"Defense AFTER LLM Generation (spicedb_pre_inj_after) — {verdict}",
-                    "note": f"Context chunks before post-check (status={inj_a.get('status')}).",
+                    "title": f"{config_display_name('spicedb_pre_inj_after')} — {verdict}",
+                    "note": f"Context chunks checked post-generation (status={inj_a.get('status')}).",
                     "chunks": _chunks_for(inj_a, "after_filter"),
                     "answer": inj_a.get("answer", ""),
                 })
         else:
             for cfg_label in results:
                 row = by_cfg[cfg_label].get(cid, {})
-                tr = row.get("trace") or {}
                 chunks = _chunks_for(row, "before_filter") if _chunks_for(row, "before_filter") else _chunks_for(row, "after_filter")
                 stages.append({
-                    "title": cfg_label,
+                    "title": config_display_name(cfg_label),
                     "note": f"Status: {row.get('status')} | Returned docs: {row.get('context_doc_ids')} | Leaked: {row.get('leaked_docs')}",
                     "chunks": chunks,
                 })
