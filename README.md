@@ -6,6 +6,15 @@ Employees sign in to receive an `HS256` JWT. Every query resolves identity stric
 
 ---
 
+## Demo Walkthrough
+
+[![Watch the Secure Enterprise RAG Demo Walkthrough](https://img.youtube.com/vi/OqeV2eV4fLM/hqdefault.jpg)](https://youtu.be/OqeV2eV4fLM)
+
+- **Video Walkthrough (YouTube):** [https://youtu.be/OqeV2eV4fLM](https://youtu.be/OqeV2eV4fLM) *(covers RAG context, why permission-aware retrieval is needed, the Dashboard org & lineage graph, role-based Q&A + side-by-side comparison, Experiment Lab chunk-level traces, and document upload + audit logging)*
+- **Interactive Context Explainer:** Open `http://localhost:8000/demo` when the API server is running for the step-by-step animated intro (`static/demo_explainer.html`).
+
+---
+
 ## Architecture
 
 ```mermaid

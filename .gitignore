@@ -19,3 +19,6 @@ data/uploads.json
 
 # Eval caches and raw timestamped JSON outputs (keep *_latest.md)
 evals/results/*.json
+
+# Local screen recordings (hosted externally)
+*.mp4

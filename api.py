@@ -42,10 +42,6 @@ import spicedb_setup
 from rag_pipeline import PipelineConfig
 
 
-# -----------------------------------------------------------------------------
-# Configuration
-# -----------------------------------------------------------------------------
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -95,10 +91,6 @@ app = FastAPI(title="Secure Enterprise RAG", lifespan=lifespan)
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
-# -----------------------------------------------------------------------------
-# Request and response models
-# -----------------------------------------------------------------------------
-
 class LoginRequest(BaseModel):
     # extra="forbid": unexpected fields are rejected, not silently ignored.
     model_config = ConfigDict(extra="forbid")
@@ -146,10 +138,6 @@ class BatchEvalRequest(BaseModel):
     exclude_trace_ids: Optional[List[str]] = None
 
 
-# -----------------------------------------------------------------------------
-# Who is asking? (runs before every protected endpoint)
-# -----------------------------------------------------------------------------
-
 def current_identity(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> auth.Identity:
@@ -165,10 +153,6 @@ def current_identity(
     except auth.AuthenticationError:
         raise unauthorized
 
-
-# -----------------------------------------------------------------------------
-# Audit log: who asked what, and which documents were used
-# -----------------------------------------------------------------------------
 
 def write_audit_record(
     identity: auth.Identity,
@@ -198,10 +182,6 @@ def write_audit_record(
     with _audit_lock, path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record) + "\n")
 
-
-# -----------------------------------------------------------------------------
-# Helpers
-# -----------------------------------------------------------------------------
 
 def _sanitize_doc_id(filename: str) -> str:
     stem = Path(filename).stem.lower()
@@ -249,9 +229,7 @@ def _latest_unsecured_baseline() -> Optional[dict]:
     return None
 
 
-# -----------------------------------------------------------------------------
-# Endpoints: Auth & Ask
-# -----------------------------------------------------------------------------
+# Auth & Q&A endpoints
 
 @app.get("/", response_class=HTMLResponse)
 def web_ui() -> HTMLResponse:
@@ -259,6 +237,14 @@ def web_ui() -> HTMLResponse:
     if not index_path.exists():
         raise HTTPException(status_code=404, detail="Web UI not found.")
     return HTMLResponse(index_path.read_text(encoding="utf-8"))
+
+
+@app.get("/demo", response_class=HTMLResponse)
+def demo_explainer() -> HTMLResponse:
+    demo_path = STATIC_DIR / "demo_explainer.html"
+    if not demo_path.exists():
+        raise HTTPException(status_code=404, detail="Demo explainer not found.")
+    return HTMLResponse(demo_path.read_text(encoding="utf-8"))
 
 
 @app.get("/auth/demo-accounts")
@@ -376,6 +362,7 @@ def get_audit_logs(
     identity: auth.Identity = Depends(current_identity),
     limit: int = 40,
 ) -> dict:
+    # Disable browser caching and restrict logs to the user's own entries (CEO Asha sees everything).
     response.headers["Cache-Control"] = "no-store"
     path = Path(os.getenv("AUDIT_LOG", "logs/audit.jsonl"))
     scope = "all" if identity.user_id == "asha" else "self"
@@ -429,9 +416,7 @@ def health() -> dict:
     }
 
 
-# -----------------------------------------------------------------------------
-# Endpoints: Document Upload, List, Delete & Quick Ragas Check
-# -----------------------------------------------------------------------------
+# Document upload, listing, deletion & quick Ragas evaluation endpoints
 
 @app.get("/documents")
 def list_documents(identity: auth.Identity = Depends(current_identity)) -> dict:
@@ -528,6 +513,7 @@ async def upload_document(
         **({"derived_from": sources} if sources else {}),
     }
 
+    # Serialize writes and roll back uploads.json + the file if SpiceDB or Chroma indexing fails.
     with _upload_lock:
         t0 = time.perf_counter()
         previous_uploads = spicedb_setup.load_uploads()
@@ -566,6 +552,7 @@ async def upload_document(
 
 @app.delete("/documents/{doc_id}")
 def delete_document(doc_id: str, identity: auth.Identity = Depends(current_identity)) -> dict:
+    # Serialize writes and roll back uploads.json + the file if SpiceDB or Chroma indexing fails.
     with _upload_lock:
         uploads = spicedb_setup.load_uploads()
         target = next((u for u in uploads if u["doc_id"] == doc_id), None)
@@ -689,9 +676,7 @@ def evaluate_ragas(body: RagasScoreRequest, _: auth.Identity = Depends(current_i
     ])
 
 
-# -----------------------------------------------------------------------------
-# Endpoints: Experiment Lab (gated by ENABLE_EXPERIMENT_LAB=true)
-# -----------------------------------------------------------------------------
+# Experiment Lab endpoints (require ENABLE_EXPERIMENT_LAB=true)
 
 @app.get("/experiment/configs")
 def get_experiment_configs(_: auth.Identity = Depends(current_identity)) -> dict:

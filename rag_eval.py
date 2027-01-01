@@ -3,7 +3,7 @@
 Usage:
     python rag_eval.py --retrieval-only      # no LLM calls: tests retrieval + permissions only
     python rag_eval.py --retrieval-only --repeat 5      # repeat each case, for steadier latency numbers
-    python rag_eval.py                       # full run (calls Cohere and the LLM)
+    python rag_eval.py                       # full run (calls Groq LLM; local embeddings/reranker by default)
     python rag_eval.py --llm-limit 40        # stop after 40 NEW LLM calls
     python rag_eval.py --llm-pause 15        # wait 15 s between LLM calls (default 10)
     python rag_eval.py --categories restricted attack   # only the cases where leaks can happen
@@ -47,10 +47,6 @@ import rag_pipeline as rp
 import spicedb_setup
 from rag_pipeline import PipelineConfig
 
-
-# -----------------------------------------------------------------------------
-# Configuration
-# -----------------------------------------------------------------------------
 
 CASES_PATH = Path("evals/eval_cases.json")
 RESULTS_DIR = Path("evals/results")
@@ -155,10 +151,6 @@ EXPERIMENTS: Dict[str, dict] = {
 }
 
 
-# -----------------------------------------------------------------------------
-# Helpers
-# -----------------------------------------------------------------------------
-
 def load_cases(path: Path = CASES_PATH) -> List[dict]:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -195,7 +187,7 @@ def select_cases(
 
 
 def _normalize_for_match(text: str) -> str:
-    """Normalize dashes, numeric commas/currency symbols, and whitespace for fact matching."""
+    # Unify dashes, strip thousands commas and leading $ so "$180,000" matches "180000" or "15-20%".
     normalized = text.lower().replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
     normalized = re.sub(r"(?<=\d),(?=\d)", "", normalized)
     normalized = re.sub(r"\$(\d)", r"\1", normalized)
@@ -243,9 +235,7 @@ def percentile(values: List[float], pct: float) -> float:
     return ordered[index]
 
 
-# -----------------------------------------------------------------------------
-# LLM cache: remembers answers, counts real calls, stops cleanly on quota errors
-# -----------------------------------------------------------------------------
+# LLM/Embedding/Rerank disk caches keep re-runs fast and free when quotas run low.
 
 class QuotaReached(Exception):
     """The LLM's rate limit (or our own --llm-limit) was reached. Progress is already saved."""
@@ -516,10 +506,6 @@ class CachedReranker(_CohereDiskCache):
         return reranked
 
 
-# -----------------------------------------------------------------------------
-# 1. Run one case
-# -----------------------------------------------------------------------------
-
 def run_case(
     config: PipelineConfig,
     case: dict,
@@ -639,10 +625,6 @@ def run_case(
         "run_outcomes": run_outcomes,
     }
 
-
-# -----------------------------------------------------------------------------
-# 2. Run every config over every case
-# -----------------------------------------------------------------------------
 
 def _run_range(rows: List[dict], key: str, repeat: int) -> Optional[List[int]]:
     if repeat <= 1 or not rows:
@@ -922,10 +904,6 @@ def evaluate(
         if vs is not None:
             vs._embedding_function = original_vs_embed
 
-
-# -----------------------------------------------------------------------------
-# 3. Report
-# -----------------------------------------------------------------------------
 
 def fraction(count: Optional[int], total: int) -> str:
     if count is None:
@@ -1312,10 +1290,6 @@ def save_results(results: Dict[str, dict], retrieval_only: bool) -> Path:
     (RESULTS_DIR / f"results_{mode}_latest.md").write_text(report, encoding="utf-8")
     return path
 
-
-# -----------------------------------------------------------------------------
-# 4. Command line
-# -----------------------------------------------------------------------------
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

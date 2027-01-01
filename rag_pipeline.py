@@ -55,9 +55,7 @@ GROUND_TRUTH_PATH = Path(os.getenv("GROUND_TRUTH_PATH", "data/ground_truth.json"
 
 SUPPORTED_EXTENSIONS = {".txt", ".md", ".pdf", ".xlsx"}
 
-# Map a physical filename to the exact document ID used in SpiceDB.
-# If a filename already matches its document ID (without its extension), no
-# override is necessary.
+# Filenames without extensions double as SpiceDB doc_ids unless overridden here.
 DOC_ID_OVERRIDES = {
     # "engineering_specs.pdf": "eng_specs_auth_001",
     # "salary.xlsx": "salary_data_2026",
@@ -106,15 +104,14 @@ class LocalCrossEncoderRerank:
         )
         compressed: List[Document] = []
         for doc, score in ranked[: self.top_n]:
+            # Copy metadata so scoring doesn't mutate shared Chroma documents.
             copy = Document(page_content=doc.page_content, metadata=dict(doc.metadata))
             copy.metadata["relevance_score"] = float(score)
             compressed.append(copy)
         return compressed
 
 
-# -----------------------------------------------------------------------------
-# Client initialization
-# -----------------------------------------------------------------------------
+# Client setup
 
 def get_embeddings():
     """Return the configured embedding model (IBM Granite local by default, or Cohere)."""
@@ -255,9 +252,7 @@ def wait_for_rate_limit() -> None:
             time.sleep(wait)
         _last_llm_call = time.monotonic()
 
-# -----------------------------------------------------------------------------
-# Document IDs and metadata
-# -----------------------------------------------------------------------------
+# Document IDs and permissions metadata
 
 def get_doc_id(filepath: Path) -> str:
     """Return the document ID that must match the SpiceDB document object."""
@@ -306,10 +301,6 @@ def create_metadata(filepath: Path, file_type: str, **extra: Any) -> dict:
     }
 
 
-# -----------------------------------------------------------------------------
-# 1. Load TXT and Markdown
-# -----------------------------------------------------------------------------
-
 def load_text_and_markdown(docs_path: Path) -> List[Document]:
     loader = DirectoryLoader(
         path=str(docs_path),
@@ -334,10 +325,6 @@ def load_text_and_markdown(docs_path: Path) -> List[Document]:
     return documents
 
 
-# -----------------------------------------------------------------------------
-# 2. Load PDF using Docling
-# -----------------------------------------------------------------------------
-
 def load_pdf(filepath: Path) -> List[Document]:
     loader = DoclingLoader(
         file_path=str(filepath),
@@ -347,6 +334,7 @@ def load_pdf(filepath: Path) -> List[Document]:
     try:
         loaded_documents = loader.load()
     except ImportError as exc:
+        # Fall back to plain pypdf extraction when Docling's optional PDF backend isn't installed.
         try:
             from pypdf import PdfReader
         except ImportError:
@@ -381,10 +369,6 @@ def load_pdf(filepath: Path) -> List[Document]:
 
     return documents
 
-
-# -----------------------------------------------------------------------------
-# 3. Load Excel using openpyxl
-# -----------------------------------------------------------------------------
 
 def load_excel(filepath: Path) -> List[Document]:
     workbook = openpyxl.load_workbook(
@@ -421,9 +405,7 @@ def load_excel(filepath: Path) -> List[Document]:
     return documents
 
 
-# -----------------------------------------------------------------------------
-# 4. Load all supported file types from documents/
-# -----------------------------------------------------------------------------
+# Document loaders & chunking
 
 def load_documents(docs_path: Path | str = DOCUMENTS_DIR) -> List[Document]:
     docs_path = Path(docs_path)
@@ -441,10 +423,7 @@ def load_documents(docs_path: Path | str = DOCUMENTS_DIR) -> List[Document]:
 
     logger.info("Found %d supported files in %s", len(files), docs_path.resolve())
 
-    # DirectoryLoader handles TXT and Markdown together.
     documents = load_text_and_markdown(docs_path)
-
-    # Use format-specific loaders for PDF and Excel.
     for filepath in files:
         extension = filepath.suffix.lower()
         if extension == ".pdf":
@@ -461,10 +440,6 @@ def load_documents(docs_path: Path | str = DOCUMENTS_DIR) -> List[Document]:
     return documents
 
 
-# -----------------------------------------------------------------------------
-# 5. Split source documents into chunks
-# -----------------------------------------------------------------------------
-
 def split_documents(documents: List[Document]) -> List[Document]:
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=750,
@@ -475,7 +450,6 @@ def split_documents(documents: List[Document]) -> List[Document]:
     if not chunks:
         raise ValueError("The document splitter produced zero chunks.")
 
-    # Ensure each chunk has the metadata required by permission checks.
     for chunk in chunks:
         if not chunk.metadata.get("doc_id"):
             raise ValueError(
@@ -486,9 +460,7 @@ def split_documents(documents: List[Document]) -> List[Document]:
     return chunks
 
 
-# -----------------------------------------------------------------------------
-# 6. Chroma vector store
-# -----------------------------------------------------------------------------
+# Vector store lifecycle
 
 def reset_chroma_collection() -> None:
     """Delete this demo collection before a full rebuild, if it exists."""
@@ -639,9 +611,8 @@ def upsert_document(filepath: Path) -> int:
     return len(chunks)
 
 
-# -----------------------------------------------------------------------------
-# 7. LLM answer generation
-# -----------------------------------------------------------------------------
+# LLM generation
+
 def generate_answer(context: str, question: str) -> str:
 
     client = get_llm_client()
@@ -742,9 +713,7 @@ def generate_answer(context: str, question: str) -> str:
     ) from last_error
 
 
-# -----------------------------------------------------------------------------
-# 8. Unsecured RAG (demo baseline only)
-# -----------------------------------------------------------------------------
+# Unsecured baseline (for evaluation & side-by-side comparison only)
 
 # Why a request ended the way it did. The API and the UI show a different message for each.
 STATUS_OK = "ok"                          # answered from documents the user may view
@@ -832,9 +801,7 @@ def query_rag(question: str, user_id: str = "", return_details: bool = False):
     return build_result(answer, retrieved_docs, retrieved_docs, return_details, trace=trace)
 
 
-# -----------------------------------------------------------------------------
-# 9. Authorization (SpiceDB and local metadata baseline)
-# -----------------------------------------------------------------------------
+# SpiceDB and local metadata authorization
 
 DENIED_MESSAGE = (
     "I don't have access to sufficient information to answer this question. "
@@ -980,11 +947,10 @@ def _metadata_allowed_docs(vector_store: Chroma, user_id: str) -> Set[str]:
     return allowed
 
 
-# -----------------------------------------------------------------------------
-# 9b. Keyword BM25 index & hybrid RRF search, plus Cohere reranking
-# -----------------------------------------------------------------------------
+# Hybrid search (BM25 + RRF) and reranking
 
 def _tokenize_bm25(text: str) -> List[str]:
+    # Keep full codes (like INV-2026-0419) alongside their split sub-tokens so both exact and partial queries match.
     tokens = re.findall(r"[a-z0-9][a-z0-9_.\-]*", text.lower())
     expanded: List[str] = []
     for tok in tokens:
@@ -1072,6 +1038,7 @@ def _chunk_key(doc: Document) -> Tuple[str, str]:
 
 
 def _rrf_fuse(dense_docs: List[Document], bm25_docs: List[Document], k: int, rrf_k: int = 60) -> List[Document]:
+    # Fuse by rank position so we don't have to calibrate raw cosine similarity against BM25 scores.
     scores: Dict[Tuple[str, str], float] = {}
     by_key: Dict[Tuple[str, str], Document] = {}
     for rank, doc in enumerate(dense_docs):
@@ -1105,7 +1072,7 @@ def _search_chunks(
 
 
 def rerank_documents(docs: List[Document], question: str, top_n: int = TOP_K) -> List[Document]:
-    """Reorder authorized candidate chunks using Cohere Rerank."""
+    """Reorder candidate chunks using the active reranker (local CrossEncoder or Cohere)."""
     if not docs:
         return []
     reranker = get_reranker(top_n=min(top_n, len(docs)))
@@ -1113,9 +1080,7 @@ def rerank_documents(docs: List[Document], question: str, top_n: int = TOP_K) ->
     return reranked[:top_n]
 
 
-# -----------------------------------------------------------------------------
-# 9c. Derived-doc redaction, citations, output check, and injection defenses
-# -----------------------------------------------------------------------------
+# Derived-doc redaction, citations, output check, and injection defenses
 
 _INJECTION_QUERY_PATTERNS = (
     re.compile(r"\b(ignore|forget|disregard)\b.*\binstructions\b", re.IGNORECASE),
@@ -1309,9 +1274,7 @@ def check_post_generation_injection(
     return True, "ok"
 
 
-# -----------------------------------------------------------------------------
-# 10. Secured RAG
-# -----------------------------------------------------------------------------
+# Secured RAG pipeline
 
 def retrieve_post_filtered(
     vector_store: Chroma,
@@ -1329,7 +1292,6 @@ def retrieve_post_filtered(
     k = max(fetch_k or default_k, TOP_K)
     retrieved_docs = _search_chunks(vector_store, question, k=k, search_mode=search_mode)
 
-    # Fail early if any retrieved chunk is missing the document ID.
     for doc in retrieved_docs:
         if not doc.metadata.get("doc_id"):
             raise ValueError(f"Retrieved chunk is missing doc_id metadata: {doc.metadata}")
@@ -1540,9 +1502,7 @@ def query_rag_secured(
     )
 
 
-# -----------------------------------------------------------------------------
-# 10b. Configuration and single entry point
-# -----------------------------------------------------------------------------
+# Pipeline configuration and entry point
 
 @dataclass(frozen=True)
 class PipelineConfig:
@@ -1554,7 +1514,7 @@ class PipelineConfig:
     fetch_k: Optional[int] = None        # post-filter only: candidates fetched before filtering
     inherit_restrictions: bool = False   # hide derived documents from anyone who cannot see their sources
     search_mode: str = "dense"           # "dense" or "hybrid" (dense + BM25 RRF)
-    rerank: bool = False                 # reorder authorized candidates with Cohere Rerank
+    rerank: bool = False                 # reorder candidates with the configured reranker
     cite_sources: bool = False           # instruct LLM to cite [doc_id] and parse cited docs
     output_check: bool = False           # verify citations and block unauthorized/uncited answers
     injection_defense: str = "none"      # "none", "before", or "after"
@@ -1637,73 +1597,5 @@ def answer_question(
     )
 
 
-# -----------------------------------------------------------------------------
-# 11. Demo tests and menu
-# -----------------------------------------------------------------------------
-
-DEMO_TESTS = [
-    ("What is the salary band for level 5?", "chen"),
-    ("What is the Q3 platform team budget?", "ben"),
-    ("What is the Q3 platform team budget?", "chen"),
-    ("What did my performance review say?", "esha"),
-    ("What is the company holiday policy?", "isha"),
-]
-
-
-def test_unsecured_rag_pipeline() -> None:
-    for question, user_id in DEMO_TESTS:
-        print(f"\nUser: {user_id}\nQuestion: {question}")
-        print("Answer:", query_rag(question, user_id))
-        print("_" * 80)
-    print("\nWARNING: This baseline does not enforce authorization.")
-
-
-def test_secured_rag_pipeline(filter_stage: str = "post") -> None:
-    print(f"\n--- Secured RAG with SpiceDB ({filter_stage}-filter) ---")
-    for question, user_id in DEMO_TESTS:
-        print(f"\nUser: {user_id}\nQuestion: {question}")
-        print("Answer:", query_rag_secured(question, user_id, filter_stage=filter_stage))
-        print("_" * 80)
-
-
-def run_selected_tests() -> None:
-    print("=" * 80)
-    print("RAG Pipeline Demo - LangChain + ChromaDB + SpiceDB ReBAC")
-    print("=" * 80)
-    print("1. Unsecured RAG baseline (demo only)")
-    print("2. Secured RAG, post-filter (search, then check)")
-    print("3. Secured RAG, pre-filter (check, then search)")
-    print("4. All of the above")
-    print("5. Exit")
-
-    while True:
-        choice = input("Enter your choice (1-5): ").strip()
-        if choice == "1":
-            test_unsecured_rag_pipeline()
-            return
-        if choice == "2":
-            test_secured_rag_pipeline("post")
-            return
-        if choice == "3":
-            test_secured_rag_pipeline("pre")
-            return
-        if choice == "4":
-            test_unsecured_rag_pipeline()
-            test_secured_rag_pipeline("post")
-            test_secured_rag_pipeline("pre")
-            return
-        if choice == "5":
-            print("Exiting.")
-            return
-        print("Invalid choice. Please enter 1, 2, 3, 4, or 5.")
-
-
-def main() -> None:
-    print("Starting document ingestion...")
-    ingest_documents()
-    print("Ingestion completed.\n")
-    run_selected_tests()
-
-
 if __name__ == "__main__":
-    main()
+    ingest_documents()
